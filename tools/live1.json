@@ -1,0 +1,4 @@
+[{"name":"nan","noshot":1,"js":"const L=__town.life;return L.people.list.filter(p=>!(p.x===p.x)||!(p.y===p.y)).map(p=>[p.kind,p.mode,p.row,p.x,p.z,p.y]);"},
+{"name":"shops","pos":[-172,2.0,40],"look":[-140,1.5,40.5],"fov":55,"time":10,"run":20},
+{"name":"junc","pos":[-12,3.4,3],"look":[4,0.8,-14],"fov":62,"time":10,"run":14},
+{"name":"plat","pos":[-229.6,3.0,14],"look":[-232.5,2.0,40],"fov":60,"time":10,"run":30}]

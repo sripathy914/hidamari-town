@@ -1,0 +1,1 @@
+[{"name":"high","pos":[-166,1.7,40.6],"look":[-120,3,40],"fov":62,"time":10,"run":3},{"name":"medium","js":"__town.G.set.quality='medium';__town.G.applyQ();","wait":500},{"name":"low","js":"__town.G.set.quality='low';__town.G.applyQ();","wait":500},{"name":"lowmin","js":"const G=__town.G;G.set.quality='auto';G.level(7);","wait":500}]

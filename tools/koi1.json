@@ -1,0 +1,2 @@
+[{"name":"k1","pos":[-90,34,-60],"look":[-60,40,-80],"fov":50,"time":10,"js":"__town.life.wonders.big={x:-60,y:42,z:-85,yaw:1.4,pitch:0,roll:.15,s:46,ph:1,glow:.5}"},
+{"name":"k2","pos":[84,1.6,161],"look":[104,2.4,163],"fov":60,"time":20,"js":"__town.life.wonders.big=null"},{"name":"k3","pos":[112,3.2,174],"look":[94,1.4,160],"fov":55,"time":20}]

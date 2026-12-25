@@ -1,0 +1,8 @@
+[{"name":"f0","wait":2500,"js":"var G=__town.G;G.story.s.step=1;G.start()"},
+{"name":"f1","wait":900,"js":"var G=__town.G,p=G.player,k=G.story.quests.kayal;p.jumpTo(k.x+.3,k.z+2.2,Math.PI);setTimeout(()=>G.act.talk(k),300)"},
+{"name":"f2","wait":2600,"js":"var G=__town.G;G.act.hush();G.story.s.step=2;G.story.fill();var p=G.player;p.jumpTo(-111,-92,1.2);G.inp.hits.add('jump');G.inp.down.add('Space')"},
+{"name":"f3","wait":2600},
+{"name":"f4","wait":2200,"js":"__town.G.inp.down.add('KeyW');__town.G.player.pitch=-.35"},
+{"name":"f5","wait":3000,"js":"console.log('y',__town.G.player.y.toFixed(1),'v',__town.G.player.v.toFixed(1),'lights',__town.G.story.lights)"},
+{"name":"f6","wait":6000,"js":"0"},
+{"name":"f7","wait":100,"js":"console.log('end',__town.G.player.x.toFixed(0),__town.G.player.y.toFixed(1),__town.G.player.z.toFixed(0),__town.G.player.mode)"}]

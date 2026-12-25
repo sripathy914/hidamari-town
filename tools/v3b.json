@@ -1,0 +1,9 @@
+[{"name":"av","pos":[4.8,1.9,-30],"look":[-2,3,-80],"fov":62,"time":9.5},
+ {"name":"junction","pos":[-12,2.4,-20],"look":[8,3,4],"fov":66,"time":9.5},
+ {"name":"danchi","pos":[36,1.9,60],"look":[20,7,36],"fov":66,"time":15},
+ {"name":"site","pos":[80,1.9,29],"look":[90,9,10],"fov":66,"time":15},
+ {"name":"platform","pos":[-231,3,56],"look":[-233,3,20],"fov":66,"time":15},
+ {"name":"urayama","pos":[190,1.9,-32],"look":[214,4,-32],"fov":64,"time":15},
+ {"name":"tunnel","pos":[222,6,-130],"look":[214,4,-154],"fov":60,"time":12},
+ {"name":"villa","pos":[-160,1.7,-80.6],"look":[-161,5,-68],"fov":70,"time":12},
+ {"name":"fields","pos":[-60,1.9,-176],"look":[-40,1,-190],"fov":66,"time":12}]

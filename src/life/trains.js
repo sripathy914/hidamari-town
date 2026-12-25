@@ -1,0 +1,37 @@
+// Three trains run round the loop line, stop at every station, open their doors on the platform side and ring the level crossings.
+import * as P from '../world/plan.js';
+import { U } from '../render/engine.js';
+import { clamp, lerp, hex, damp, wrapAngle, smooth } from '../core/util.js';
+import { TRAIN, trainGeo, trainDoorGeo, bogieGeo } from './vehicles.js';
+import { look } from './looks.js';
+import { ACT } from './poses.js';
+import { mtx } from './view.js';
+import { Build, paint } from '../world/build.js';
+
+const L = P.RAIL_LEN, { R } = P.RAIL, Q = Math.PI / 2 * R, LW = P.RAIL.z1 - P.RAIL.z0 - 2 * R, LB = P.RAIL.x1 - P.RAIL.x0 - 2 * R, CURVES = [[LW, LW + Q], [LW + Q + LB, LW + 2 * Q + LB], [2 * LW + 2 * Q + LB, 2 * LW + 3 * Q + LB], [L - Q, L]], mod = s => ((s % L) + L) % L, HALF = 26;
+export class Trains {
+  constructor(E, meta, rig, view) {
+    this.E = E; this.meta = meta; this.rig = rig; this.view = view; this.events = []; this.closed = [false, false]; this.ring = [0, 0]; this.arm = [0, 0]; this.t = 0; const col = ['#e2603a', '#2f9a90', '#e2603a'];
+    this.list = [0, 1, 2].map(i => { const st = P.STATIONS[i], p = rig.add((l => { l.parts = l.parts.filter(q => q !== 'tie'); return l; })(look('staff', 500 + i))); p.prop = null; p.vis = false; p.mode = 'driver'; return { i, kind: 'train', s: st.s, v: 0, next: (i + 1) % 3, stop: i, dwell: 9 + i * 1.5, door: 1, wasOpen: true, col: hex(col[i]), driver: p, taken: [new Set(), new Set(), new Set()], cars: [0, 1, 2].map(k => ({ k, x: 0, y: 0, z: 0, yaw: 0, pitch: 0 })), sway: 0 }; });
+    const a = trainGeo(true), m = trainGeo(false), d = trainDoorGeo(), G = (g, n) => [E.addInst(g.solid, n), E.addInst(g.cut, n, { kind: 'glass' })]; this.I = { cab: G(a, 6), mid: G(m, 3), door: G(d, 108) }; this.bog = E.addInst(bogieGeo(), 40); const b = new Build(true); b.obj(); for (let i = 0; i < 9; i++) b.box(-.045, -.055, i * .66, .045, .055, i * .66 + .66, paint('flat', i % 2 ? '#3a3844' : '#f4c93a', 1)); b.box(-.08, -.16, -.5, .08, .16, 0, paint('flat', '#4a4654', 1)); this.arms = E.addInst(b.geo(), 10); const l = new Build(true); l.disc(0, 0, 0, 1, 14, paint('flat', '#ff3a2e', 1, { fl: 6 })); const g = l.geo(); g.rotateX(Math.PI / 2); this.lamp = E.addInst(g, 40, { shadow: false }); for (const T of this.list) this.place(T);
+  }
+  limit(s) { let v = 16.5; for (const [a, b] of CURVES) { const d = mod(a - s), len = b - a; if (mod(s - a) < len) v = Math.min(v, 11.5); else if (d < 130) v = Math.min(v, Math.sqrt(11.5 * 11.5 + 2 * .8 * d)); } return v; }
+  update(dt, ctx) {
+    this.t += dt; for (const T of this.list) {
+      if (T.stop >= 0) { T.dwell += dt; const ahead = this.list.reduce((m, o) => o === T ? m : Math.min(m, mod(o.s - T.s)), L), stay = ahead < 300 ? 60 : 16; if (this.t - (T.busyT ?? -9) < .5) T.dwell = Math.min(T.dwell, stay - 3.2); const open = T.dwell > .9 && T.dwell < stay - 2.4; if (open !== T.wasOpen) { T.wasOpen = open; this.events.push({ k: open ? 'open' : 'close', T, st: T.stop }); } if (T.dwell > stay - 5.2 && !T.chime) { T.chime = true; this.events.push({ k: 'chime', T, st: T.stop }); } T.door = damp(T.door, open ? 1 : 0, 3.4, dt); T.v = 0; if (T.dwell > stay && T.door < .03) { T.door = 0; T.from = T.stop; T.stop = -1; T.chime = false; this.events.push({ k: 'depart', T, st: T.from }); } }
+      else { T.door = 0; const d = mod(P.STATIONS[T.next].s - T.s), dd = d > L - 3 ? 0 : d, stopV = Math.sqrt(2 * .82 * Math.max(0, dd - .01)); let v = Math.min(this.limit(T.s + HALF - 8), this.limit(T.s - HALF + 8), stopV); for (const o of this.list) if (o !== T) { const g = mod(o.s - T.s) - 2 * HALF - 60; if (g < 200) v = Math.min(v, Math.sqrt(2 * .8 * Math.max(0, g))); } const a0 = T.v; T.v = Math.max(0, T.v + clamp(v - T.v, -1.05 * dt, .72 * dt)); T.acc = (T.v - a0) / Math.max(dt, .001); T.s = mod(T.s + T.v * dt); if (dd < .06 || (dd < .5 && T.v < .05)) { T.s = P.STATIONS[T.next].s; T.stop = T.next; T.next = (T.next + 1) % 3; T.dwell = 0; T.v = 0; this.events.push({ k: 'arrive', T, st: T.stop }); } else if (dd < 230 && T.told !== T.next && T.v > 3) { T.told = T.next; this.events.push({ k: 'soon', T, st: T.next }); } }
+      this.place(T);
+    }
+    P.CROSSINGS.forEach((c, i) => { const was = this.closed[i]; this.closed[i] = this.list.some(T => { const d = mod(c.s - T.s); return (d < HALF + 185 && !(T.stop >= 0 && T.dwell < 6)) || mod(T.s - c.s) < HALF + 5; }); this.ring[i] = this.closed[i] ? this.ring[i] + dt : 0; if (this.closed[i] && !was) this.events.push({ k: 'bell', i, on: true }); if (!this.closed[i] && was) this.events.push({ k: 'bell', i, on: false }); const to = this.closed[i] && this.ring[i] > 2.6 ? 1 : 0; this.arm[i] = clamp(this.arm[i] + clamp(to - this.arm[i], -dt / 3.2, dt / 4.6)); });
+  }
+  place(T) { for (const c of T.cars) { const s = T.s + (1 - c.k) * TRAIN.gap, a = P.railAt(s + TRAIN.bog), b = P.railAt(s - TRAIN.bog), dx = a.x - b.x, dz = a.z - b.z; c.x = (a.x + b.x) / 2; c.z = (a.z + b.z) / 2; c.y = (a.y + b.y) / 2; c.yaw = Math.atan2(dx, dz); c.pitch = -Math.atan2(a.y - b.y, Math.hypot(dx, dz)); c.roll = clamp(wrapAngle(a.h - b.h) * T.v * .004, -.03, .03) + Math.sin(s * .21) * .0035 * smooth(3, 12, T.v); c.s = s; c.T = T; } }
+  draw() {
+    const V = this.view, I = this.I; for (const k in I) for (const q of I[k]) q.begin(); this.bog.begin(); const night = U.uNight.value;
+    for (const T of this.list) for (const c of T.cars) { if (!V.need(c.x, c.y + 2, c.z, 9.5, 520, 30)) { if (c.k === 0) T.driver.vis = false; continue; } const col = [T.col[0], T.col[1], T.col[2], T.i * .3], e = c.k === 0 ? [night > .3 ? 1 : .0, 0, 0, 0] : [0, night > .3 ? 1 : 0, 0, 0], m = mtx(c.x, c.y, c.z, c.yaw + (c.k === 2 ? Math.PI : 0), c.pitch * (c.k === 2 ? -1 : 1), c.roll * (c.k === 2 ? -1 : 1)); for (const q of I[c.k === 1 ? 'mid' : 'cab']) q.put(m, col, e); const d = V.dist(c.x, c.z), s = Math.sin(c.yaw), co = Math.cos(c.yaw);
+      if (d < 260) for (const side of [1, -1]) for (const z of TRAIN.doorZ) for (const k of [1, -1]) { const o = side > 0 ? T.door * (TRAIN.doorW - .05) : 0, lx = side * (TRAIN.w - .035), lz = z + k * o, M = mtx(c.x + lx * co + lz * s, c.y - lz * Math.sin(c.pitch), c.z - lx * s + lz * co, c.yaw + (k > 0 ? 0 : Math.PI), c.pitch * k, c.roll * k); for (const q of I.door) q.put(M, col); }
+      if (d < 170) for (const b of [-TRAIN.bog, TRAIN.bog]) for (const o of [-.95, .95]) { const r = P.railAt(c.s + b + o); this.bog.put(mtx(r.x, r.y + .40, r.z, r.h, (c.s + b) / .40, 0), [1, 1, 1, .5]); }
+      if (c.k === 0) { const D = T.driver; D.vis = d < 60; if (D.vis) { const lx = -.70, lz = TRAIN.len / 2 - 1.42; D.x = c.x + lx * co + lz * s; D.z = c.z - lx * s + lz * co; D.y = c.y + TRAIN.floor; D.yaw = c.yaw; D.seat = .44; D.steer = 0; D.look.light = .6; ACT.drive(D, D.pose, this.t); this.rig.solve(D); } } }
+    for (const k in I) for (const q of I[k]) q.done(); this.bog.done(); this.arms.begin(); this.lamp.begin(); for (const b of this.meta.barriers) { const i = P.CROSSINGS.findIndex(c => c.z === b.cz); if (V.need(b.x, 2, b.z, 6, 220, 10)) this.arms.put(mtx(b.x, b.y, b.z, b.sz > 0 ? Math.PI : 0, -(1 - this.arm[i]) * 1.42, 0), [1, 1, 1, .5]); } for (const l of this.meta.xlamps) { const i = P.CROSSINGS.findIndex(c => c.z === l.cz); if (this.closed[i] && (this.t * 1.9 % 1 < .5 ? 0 : 1) === l.k && V.need(l.x, l.y, l.z, .3, 260, 0)) this.lamp.put(mtx(l.x, l.y, l.z, l.yaw, 0, 0, .135, .135, .135)); } this.arms.done(); this.lamp.done();
+  }
+}
+void lerp;
