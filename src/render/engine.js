@@ -19,7 +19,7 @@ export const U = {
   uSkyTop: { value: v3() }, uSkyMid: { value: v3() }, uSkyLow: { value: v3() }, uCloudLit: { value: v3() }, uCloudMid: { value: v3() }, uCloudDark: { value: v3() }, uMoonDir: { value: v3(.42, .62, -.55).normalize() },
   uWatA: { value: v3() }, uWatB: { value: v3() },
   uSeasA: { value: new THREE.Vector4(0, 1, 0, 0) }, uSeasB: { value: new THREE.Vector4(0, 1, 0, 0) }, uSeas: { value: new THREE.Vector4(0, 0, 9999, 18) }, uRing: { value: 0 },
-  uTop: { value: null }, uCrown: { value: null }, uTopRect: { value: new THREE.Vector4(WORLD.x0, WORLD.z0, WORLD.x1 - WORLD.x0, WORLD.z1 - WORLD.z0) }, uMeP: { value: new THREE.Vector4(0, -99, 0, .8) }, uGrassR: { value: 46 }, uAir: { value: 1 }, uGust: { value: 1 },
+  uTop: { value: null }, uCrown: { value: null }, uTopRect: { value: new THREE.Vector4(WORLD.x0, WORLD.z0, WORLD.x1 - WORLD.x0, WORLD.z1 - WORLD.z0) }, uMeP: { value: new THREE.Vector4(0, -99, 0, .8) }, uGrassR: { value: 46 }, uAir: { value: 1 }, uGust: { value: 1 }, uGroundA: { value: v3(.86, .76, .58) }, uGroundB: { value: v3(.56, .54, .60) }, uDeep: { value: 0 }, uShore: { value: 0 }, uStarSea: { value: 0 },
 };
 
 // hour, sun, shade, skyTop, skyMid, skyLow, haze, hazeSun, cloudLit, cloudMid, cloudDark, waterA, waterB, skyRef, night
@@ -93,7 +93,7 @@ export class Engine {
     this.quad = new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3))); this.quad.frustumCulled = false;
     this.quadScene = new THREE.Scene(); this.quadScene.add(this.quad); this.quadCam = new THREE.Camera();
     this.hour = 9; this.season = 1; this.staticDirty = true; this.sunKey = ''; this.fade = 0; this.inkAmt = 1; this.scale = 1; this.nearR = 36;
-    this.quality = quality; this.makeMaterials(); this.makeShadows();
+    this.world = 'town'; this.worlds = { town: { still: [] } }; this.quality = quality; this.makeMaterials(); this.makeShadows();
   }
   mat(vs, fs, o = {}) {
     const { defines = {}, uniforms = {}, light = true, vlight, ...rest } = o; void vlight;
@@ -152,19 +152,31 @@ export class Engine {
     // sky dome
     const sky = new THREE.Mesh(new THREE.SphereGeometry(10, 24, 16), this.m.sky); sky.frustumCulled = false; sky.renderOrder = 50; this.scene.add(sky);
   }
+  // ------------------------------------------------------------ worlds: the town, and the places the club travels to. Only one of them is in the scenes at a time
+  keep(m, scene) { this.worlds[this.world].still.push([m, scene]); }
+  // leave the present world and open an empty one
+  leaveFor(name) {
+    const W = this.worlds[this.world]; Object.assign(W, { fine: this.fine, top: this.topRT, crown: this.crownRT, H: this.topH, G: this.topG, tw: this.topW, tn: this.topN, meadows: this.meadows, lamp: U.uLamp.value, haze: U.uHazeK.value, air: U.uAir.value, over: this.over, season: this.season, hour: this.hour }); for (const [m, s] of W.still) s.remove(m); for (const m of W.moving ?? []) m[1].remove(m[0]);
+    this.world = name; this.worlds[name] ??= { still: [] }; this.fine = []; this.meadows = []; this.over = null; this.whole = true; this.job = null; this.staticDirty = true;
+  }
+  // throw the present world away and go back to one that was left
+  backTo(name) {
+    const X = this.worlds[this.world], W = this.worlds[name]; for (const [m, s] of X.still) { s.remove(m); m.geometry.dispose(); } if (this.topRT !== W.top) { this.topRT?.dispose(); this.crownRT?.dispose(); U.uLamp.value?.dispose(); } delete this.worlds[this.world];
+    this.world = name; for (const [m, s] of W.still) s.add(m); for (const m of W.moving ?? []) m[1].add(m[0]); this.fine = W.fine; this.topRT = W.top; this.crownRT = W.crown; this.topH = W.H; this.topG = W.G; this.topW = W.tw; this.topN = W.tn; this.meadows = W.meadows; U.uTop.value = W.top.texture; U.uCrown.value = W.crown.texture; U.uLamp.value = W.lamp; U.uHazeK.value = W.haze; U.uAir.value = W.air; this.over = W.over; this.whole = true; this.job = null; this.staticDirty = true; this.settle(W.season); this.setHour(W.hour);
+  }
   setLamps(data, n) { const t = new THREE.DataTexture(data, n, n); t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true; U.uLamp.value = t; }
   // ------------------------------------------------------------ geometry helpers
   addStatic(geo, kind = 'solid', shadow = true, fine = false) {
     const m = new THREE.Mesh(geo, this.m[kind]); m.matrixAutoUpdate = false; geo.computeBoundingSphere(); if (kind === 'leaf') geo.boundingSphere.radius += 3; this.scene.add(m); if (kind === 'leaf' || kind === 'cut') m.renderOrder = 5;
-    if (shadow) { const d = new THREE.Mesh(geo, { solid: this.m.dSolid, cut: this.m.dCut, leaf: this.m.dLeaf }[kind]); d.matrixAutoUpdate = false; (fine ? this.shadowFine : this.shadowStatic).add(d); m.userData.sh = d; } m.userData.fine = fine; if (fine) { const c = geo.boundingSphere; this.fine.push([m, c.center.x, c.center.z, Math.min(c.radius, 44)]); } return m;
+    if (shadow) { const d = new THREE.Mesh(geo, { solid: this.m.dSolid, cut: this.m.dCut, leaf: this.m.dLeaf }[kind]); d.matrixAutoUpdate = false; (fine ? this.shadowFine : this.shadowStatic).add(d); m.userData.sh = d; this.keep(d, fine ? this.shadowFine : this.shadowStatic); } this.keep(m, this.scene); m.userData.fine = fine; if (fine) { const c = geo.boundingSphere; this.fine.push([m, c.center.x, c.center.z, Math.min(c.radius, 44)]); } return m;
   }
   // moving things: same model many times; write matrices with set(), then done(count)
   addInst(geo, max, { kind = 'inst', shadow = true, mat = null, dmat = null } = {}) {
     const g = new THREE.InstancedBufferGeometry(); g.index = geo.index; for (const k in geo.attributes) g.setAttribute(k, geo.attributes[k]);
     const M = new Float32Array(max * 16), C = new Float32Array(max * 4).fill(1), E = new Float32Array(max * 4), mk = (a, n) => { const b = new THREE.InstancedBufferAttribute(a, n); b.setUsage(THREE.DynamicDrawUsage); return b; };
     const im = mk(M, 16), ic = mk(C, 4), ie = mk(E, 4); g.setAttribute('instanceMatrix', im); g.setAttribute('iCol', ic); g.setAttribute('iExt', ie); g.instanceCount = 0;
-    const mesh = new THREE.Mesh(g, mat ?? this.m[kind]); mesh.frustumCulled = false; mesh.matrixAutoUpdate = false; (kind === 'glass' ? this.fxScene : this.scene).add(mesh); if (kind === 'instCut') mesh.renderOrder = 6; if (kind === 'glass') { mesh.renderOrder = -5; shadow = false; }
-    if (shadow) { const d = new THREE.Mesh(g, dmat ?? (kind === 'swim' ? this.m.dSwim : this.m.dInst)); d.frustumCulled = false; d.matrixAutoUpdate = false; this.shadowDyn.add(d); }
+    const mesh = new THREE.Mesh(g, mat ?? this.m[kind]), away = this.world !== 'town'; mesh.frustumCulled = false; mesh.matrixAutoUpdate = false; (kind === 'glass' ? this.fxScene : this.scene).add(mesh); if (away) this.keep(mesh, kind === 'glass' ? this.fxScene : this.scene); if (kind === 'instCut') mesh.renderOrder = 6; if (kind === 'glass') { mesh.renderOrder = -5; shadow = false; }
+    if (shadow) { const d = new THREE.Mesh(g, dmat ?? (kind === 'swim' ? this.m.dSwim : this.m.dInst)); d.frustumCulled = false; d.matrixAutoUpdate = false; this.shadowDyn.add(d); if (away) this.keep(d, this.shadowDyn); }
     return { mesh, M, C, E, max, n: 0, begin() { this.n = 0; },
       put(m, col, ext) { if (this.n >= max) return -1; const i = this.n++; M.set(m, i * 16); if (col) { C[i * 4] = col[0]; C[i * 4 + 1] = col[1]; C[i * 4 + 2] = col[2]; C[i * 4 + 3] = col[3] ?? (i * .618 % 1); } if (ext) { E[i * 4] = ext[0]; E[i * 4 + 1] = ext[1]; E[i * 4 + 2] = ext[2]; E[i * 4 + 3] = ext[3]; } else E.fill(0, i * 4, i * 4 + 4); return i; },
       done() { g.instanceCount = this.n; mesh.visible = this.n > 0; im.needsUpdate = ic.needsUpdate = ie.needsUpdate = true; } };
@@ -187,15 +199,15 @@ export class Engine {
     const rt = this.topRT = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: true }), ct = this.crownRT = new THREE.WebGLRenderTarget(w >> 1, h >> 1, { minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: true, depthBuffer: false });
     const K = this.scene.children, was = K.map(m => [m, m.visible, m.material, m.frustumCulled]), go = (kind, mat, t) => { for (const m of K) { const on = m.material === this.m[kind] && !m.geometry.isInstancedBufferGeometry && !m.userData.fine; m.visible = on; if (on) m.userData.tm = 1; } for (const m of K) if (m.visible) { m.material = mat; m.frustumCulled = false; } r.setRenderTarget(t); r.setClearColor(0x000000, 0); r.clear(true, true, false); r.render(this.scene, cam); for (const [m, v, q, f] of was) { m.visible = v; m.material = q; m.frustumCulled = f; } };
     go('solid', this.m.top, rt); go('leaf', this.m.crown, ct); const px = new Uint16Array(w * h * 4); r.readRenderTargetPixels(rt, 0, 0, w, h, px); const H = this.topH = new Float32Array(w * h), G = this.topG = new Uint8Array(w * h), F = THREE.DataUtils.fromHalfFloat; for (let i = 0; i < w * h; i++) { H[i] = F(px[i * 4]); G[i] = F(px[i * 4 + 1]) > .5 ? 1 : 0; } this.topW = w; this.topN = h; r.setRenderTarget(null);
-    U.uTop.value = rt.texture; U.uCrown.value = ct.texture; this.makeGrass(); this.makeAir();
+    U.uTop.value = rt.texture; U.uCrown.value = ct.texture; this.makeGrass(); if (!this.air) this.makeAir();
   }
   above(x, z) { const i = Math.floor((x - WORLD.x0) / (WORLD.x1 - WORLD.x0) * this.topW), j = Math.floor((z - WORLD.z0) / (WORLD.z1 - WORLD.z0) * this.topN); return i < 0 || j < 0 || i >= this.topW || j >= this.topN ? 0 : this.topH[j * this.topW + i]; }
   makeGrass() {
-    const T8 = 8, seedy = (() => { let s = 77; return () => (s = (s * 16807) % 2147483647) / 2147483647; })(), n = 1500, O = new Float32Array(n * 4); for (let i = 0; i < n; i++) { O[i * 4] = seedy() * T8; O[i * 4 + 1] = seedy() * T8; O[i * 4 + 2] = seedy(); O[i * 4 + 3] = seedy(); }
+    const T8 = 8; if (!this.lawn) { const seedy = (() => { let s = 77; return () => (s = (s * 16807) % 2147483647) / 2147483647; })(), n = 1500, O = new Float32Array(n * 4); for (let i = 0; i < n; i++) { O[i * 4] = seedy() * T8; O[i * 4 + 1] = seedy() * T8; O[i * 4 + 2] = seedy(); O[i * 4 + 3] = seedy(); }
     const V = [], I = []; for (let b = 0; b < 4; b++) { const k = V.length / 3; V.push(-1, 0, b, 1, 0, b, -.78, .5, b, .78, .5, b, 0, 1, b); I.push(k, k + 1, k + 3, k, k + 3, k + 2, k + 2, k + 3, k + 4); }
-    const pos = new THREE.BufferAttribute(new Float32Array(V), 3), off = new THREE.InstancedBufferAttribute(O, 4); this.lawn = [n, 640, 230].map(c => { const g = new THREE.InstancedBufferGeometry(); g.setAttribute('position', pos); g.setAttribute('iOff', off); g.setIndex(I); g.instanceCount = c; g.boundingSphere = new THREE.Sphere(v3(T8 / 2, 1, T8 / 2), 7); return g; });
+    const pos = new THREE.BufferAttribute(new Float32Array(V), 3), off = new THREE.InstancedBufferAttribute(O, 4); this.lawn = [n, 640, 230].map(c => { const g = new THREE.InstancedBufferGeometry(); g.setAttribute('position', pos); g.setAttribute('iOff', off); g.setIndex(I); g.instanceCount = c; g.boundingSphere = new THREE.Sphere(v3(T8 / 2, 1, T8 / 2), 7); return g; }); }
     this.meadows = []; const sx = this.topW / (WORLD.x1 - WORLD.x0), sz = this.topN / (WORLD.z1 - WORLD.z0); for (let z = WORLD.z0; z < WORLD.z1 - T8; z += T8) for (let x = WORLD.x0; x < WORLD.x1 - T8; x += T8) { let k = 0, y = 0; for (let j = Math.floor((z - WORLD.z0) * sz); j < (z + T8 - WORLD.z0) * sz; j += 2) for (let i = Math.floor((x - WORLD.x0) * sx); i < (x + T8 - WORLD.x0) * sx; i += 2) if (this.topG[j * this.topW + i]) { k++; y += this.topH[j * this.topW + i]; } if (k > 3) this.meadows.push([x, z, y / k]); }
-    this.tiles = Array.from({ length: 150 }, () => { const m = new THREE.Mesh(this.lawn[0], this.m.grass); m.visible = false; m.renderOrder = 4; m.matrixAutoUpdate = false; m.userData.lawn = 1; this.scene.add(m); return m; });
+    this.tiles ??= Array.from({ length: 150 }, () => { const m = new THREE.Mesh(this.lawn[0], this.m.grass); m.visible = false; m.renderOrder = 4; m.matrixAutoUpdate = false; m.userData.lawn = 1; this.scene.add(m); return m; });
   }
   lawnAt() {                                                              // put the tufts on the tiles around the eye
     const c = this.camera.position, R = U.uGrassR.value = { low: 22, medium: 34, high: 46, ultra: 56 }[this.quality] + clamp(c.y - 8, 0, 14), T = this.tiles; let n = 0; if (c.y - Math.max(0, this.above(c.x, c.z)) < 40) for (const [x, z, y] of this.meadows) { const d = Math.hypot(x + 4 - c.x, z + 4 - c.z); if (d > R + 5 || n >= T.length) continue; const m = T[n++]; m.geometry = this.lawn[d < 15 ? 0 : d < 29 ? 1 : 2]; m.matrixWorld.makeTranslation(x, y, z); m.visible = true; } for (; n < T.length; n++) T[n].visible = false;
@@ -211,7 +223,7 @@ export class Engine {
     // direct light melts into the shade colour while sun and moon swap over
     const w = up ? Math.min(smooth(5.35, 6.3, h), 1 - smooth(18.0, 18.7, h)) : h > 12 ? smooth(18.75, 19.6, h) : 1 - smooth(4.4, 5.15, h); U.uSunCol.value.lerp(U.uShadeCol.value, 1 - w); U.uShadOn.value = 1;
     U.uLitShare.value = h > 12 ? lerp(.72, .30, smooth(21.5, 24, h)) : lerp(.18, .5, smooth(4, 6, h));
-    const o = this.sunWas ??= v3(9, 9, 9); if (o.distanceTo(d) > .006) { o.copy(d); this.staticDirty = true; }
+    { const O = this.over; if (O) for (const k in O) { const v = O[k]; if (typeof v === 'number') U[k].value = v; else U[k].value.set(v[0], v[1], v[2]); } } const o = this.sunWas ??= v3(9, 9, 9); if (o.distanceTo(d) > .006) { o.copy(d); this.staticDirty = true; }
   }
   lightCam(cam, cx, cy, cz, R, D, texels, mat, d = this.shadowDir) {
     const up = Math.abs(d.y) > .97 ? v3(0, 0, 1) : v3(0, 1, 0); cam.left = -R; cam.right = R; cam.top = R; cam.bottom = -R; cam.near = 1; cam.far = D * 2; cam.up.copy(up);
@@ -236,8 +248,8 @@ export class Engine {
   }
   setQuality(q) { if (q === this.quality) return; this.quality = q; this.makeShadows(); this.resize(this.vw, this.vh, this.dpr ?? 1); }
   // the town seen from straight above, painted once for the map: returns a canvas of n x n pixels showing WORLD (square, centred)
-  aerial(n) {
-    const cam = this.camera, s = [this.vw, this.vh, this.dpr], c = cam.clone(), hz = U.uHazeK.value, cx = (WORLD.x0 + WORLD.x1) / 2, cz = (WORLD.z0 + WORLD.z1) / 2, R = 300, H = 2600; this.resize(n, n, 1, true); U.uHazeK.value = 0; cam.position.set(cx, H, cz); cam.up.set(0, 0, -1); cam.lookAt(cx, 0, cz); cam.fov = Math.atan(R / H) * 360 / Math.PI; cam.near = 1500; cam.far = 3100; cam.updateProjectionMatrix(); cam.updateMatrixWorld();
+  aerial(n, ax = (WORLD.x0 + WORLD.x1) / 2, az = (WORLD.z0 + WORLD.z1) / 2, R = 300) {
+    const cam = this.camera, s = [this.vw, this.vh, this.dpr], c = cam.clone(), hz = U.uHazeK.value, cx = ax, cz = az, H = 2600; this.resize(n, n, 1, true); U.uHazeK.value = 0; cam.position.set(cx, H, cz); cam.up.set(0, 0, -1); cam.lookAt(cx, 0, cz); cam.fov = Math.atan(R / H) * 360 / Math.PI; cam.near = 1500; cam.far = 3100; cam.updateProjectionMatrix(); cam.updateMatrixWorld();
     const line = this.p.post.uniforms, l = line.uLine.value, v = line.uVig.value; line.uLine.value = .9; line.uVig.value = 0; this.fade = 0; this.whole = true; this.render(); const o = document.createElement('canvas'); o.width = o.height = n; o.getContext('2d').drawImage(this.canvas, 0, 0, n, n); o.world = [cx - R, cz - R, 2 * R];
     line.uLine.value = l; line.uVig.value = v; U.uHazeK.value = hz; cam.up.set(0, 1, 0); cam.near = c.near; cam.far = c.far; cam.fov = c.fov; cam.position.copy(c.position); cam.quaternion.copy(c.quaternion); this.resize(...s); return o;
   }

@@ -11,7 +11,8 @@ uniform vec3 uCam, uSunDir, uSunCol, uShadeCol, uHazeCol, uHazeSun;
 uniform sampler2D uNoise, uLamp; uniform vec4 uLampRect; uniform vec3 uLampCol;
 uniform vec4 uHead[4]; uniform vec4 uHeadD[4];
 // The four seasons live side by side: inside the circle uSeas (centre x,z, radius, edge) it is already season B, outside still season A.
-uniform vec4 uSeasA, uSeasB, uSeas; uniform float uRing;                       // weights: spring, summer, autumn, winter
+uniform vec4 uSeasA, uSeasB, uSeas; uniform float uRing;
+uniform vec3 uGroundA, uGroundB; uniform float uDeep, uShore, uStarSea;          // away from town: colour of paths and sand, of rock; how far under water; waves on a shore; a sea that mirrors the stars                       // weights: spring, summer, autumn, winter
 uniform sampler2D uTop, uCrown; uniform vec4 uTopRect;                          // seen from above: height, grass, and where the crowns of trees are
 float seasD(vec3 p){ return length(p.xz - uSeas.xy) - uSeas.z + (texture(uNoise, p.xz*.012).r - .5)*26. + p.y*.35; }
 vec4 seas(vec3 p){ return mix(uSeasB, uSeasA, smoothstep(-uSeas.w, 0., seasD(p))); }
@@ -50,6 +51,8 @@ float shadowAt(vec3 wp, vec3 n){
   s *= mix(1., smoothstep(.335, .415, cl), .58*(1. - uNight));
   return mix(1., s, uShadOn);
 }
+// light that plays over the sea floor
+float ripple(vec3 p){ vec2 q = p.xz*.055 + p.y*.03; float a = texture(uNoise, q + uTime*vec2(.011,.006)).r, b = texture(uNoise, q*1.31 + .37 - uTime*vec2(.008,.012)).g; float k = 1. - abs(a - b)*7.; return max(0., k)*max(0., k)*max(0., k); }
 // Street lamps are baked into one top-down light map, so hundreds of them cost nothing.
 vec3 lampAt(vec3 wp, vec3 n){
   if (uNight < .01) return vec3(0.);
@@ -152,6 +155,12 @@ void main(){
       float hh = vUv.y, rn = texture(uNoise, vec2(vUv.x*.9, hh*.5)).r, r2 = texture(uNoise, vec2(vUv.x*3.1, hh*1.3)).g, r3 = texture(uNoise, vW.xz*.0042).b, line = mix(.60, .34, S.w) + mix(0., .05, S.x) + (S.z)*.04;
       float sn = smoothstep(line - .012, line + .012, hh + (rn - .5)*.62 + (r2 - .5)*.26); vec3 rock = mix(vC.rgb, vC.rgb*vec3(.78,.80,.92), smoothstep(.45,.55,r2)); rock = mix(mix(vec3(.42,.60,.46), vec3(.62,.46,.40), S.z*.7), rock, smoothstep(.05, .30, hh + (r3 - .5)*.2)); alb = mix(rock, vec3(.97,.98,1.), sn);
     }
+    else if (fl == 17) {                                                   // open country: meadow, paths or sand, and rock where it is steep. vC = (path, rock, tone)
+      float l = dot(t.rgb, vec3(.33)), n3 = texture(uNoise, vW.xz*.55).b; vec3 mg = meadow(vW.xz, S)*(.70 + .52*l)*(1. + br*.6);
+      vec3 ga = uGroundA*(.86 + .20*b1.r + .12*(n3 - .5))*(1. + .10*smoothstep(.62,.70,texture(uNoise, vW.xz*.33 + 7.).g)); ga = mix(ga, ga*vec3(1.,.98,.92), S.w);
+      vec2 wv = abs(N.x) > abs(N.z) ? vec2(vW.z, vW.y) : vec2(vW.x, vW.y); float st = texture(uNoise, vec2(wv.x*.018, wv.y*.16 + wv.x*.02)).r, cr = abs(texture(uNoise, wv*.045 + 3.).b - .5); vec3 gb = uGroundB*(.80 + .36*smoothstep(.40,.60,st) + .10*(b2.g - .5)); gb *= 1. - .30*(1. - smoothstep(.004,.018,cr));
+      float k = smoothstep(.40, .60, vC.r + (b2.r - .5)*.55 + (n3 - .5)*.16), rk = smoothstep(.42, .58, max(vC.g, smoothstep(.84, .62, up)) + (b2.g - .5)*.45);
+      alb = mix(mix(mg, ga, k), gb, rk)*(.55 + .45*vC.b*2.); }
     else if (ly == L_grass) { float l = dot(t.rgb, vec3(.33)); alb = meadow(vW.xz, S)*(.70 + .52*l)*(1. + br*.6); }
     else if (ly == L_hill || ly == L_paddy) { float l = dot(alb, vec3(.3,.55,.15)); vec3 au = l*(ly == L_hill ? mix(vec3(1.75,.95,.42), vec3(1.6,1.25,.45), b1.g) : vec3(1.95,1.55,.62)), sp = alb*vec3(1.06,1.03,.95) + (ly == L_hill ? vec3(.24,.10,.18)*smoothstep(.52,.62,b1.r) : vec3(0.)); alb = S.x*sp + S.y*alb + S.z*mix(alb, au, .85) + S.w*mix(alb, vec3(.86,.91,.97)*(.75 + l*.4), ly == L_hill ? .72 : .85); }
     else if (ly == L_lane || ly == L_asphalt) {
@@ -176,7 +185,7 @@ void main(){
   float ao = mix(vC.a, 1., snowy*.6);
   if (fl == 9) ao = 1.;
   vec3 shade = uShadeCol * (.90 + .14*N.y + .05*(b1.g - .5)) * mix(.62, 1., ao);
-  vec3 sun = uSunCol * mix(.86, 1., ao) * (.95 + .05*ndl);
+  vec3 sun = uSunCol * mix(.86, 1., ao) * (.95 + .05*ndl); if (uDeep > .01) sun *= .82 + ripple(vW)*1.15*uDeep*smoothstep(-.2, .6, N.y);
   vec3 L = mix(shade, sun, lit) + lampAt(vW, N);
   vec3 col = alb * L;
   float id = vI.y/255.*.45, glow = 0.;
@@ -384,7 +393,13 @@ void main(){
   sk = mix(sk, uHazeSun, pow(max(dot(R, uSunDir)*.5 + .5, 0.), 9.)*.6*(1. - uNight*.8));
   vec4 S = seas(vW); vec3 deep = mix(uWatA, uWatB, smoothstep(.38, .62, n)); deep = mix(deep, deep*vec3(.95,.90,.80), S.z*.5); deep = mix(deep, vec3(.62,.76,.88)*(1. - uNight*.7), S.w*.45);
   float sh = shadowAt(vW, vec3(0.,1.,0.)); vec3 c = mix(deep*mix(vec3(.62,.70,.86), vec3(1.), sh), sk, clamp(fr*1.05 + .12, 0., .92));
-  float line = smoothstep(.015, .0, abs(n - .565) - .003 - .004*n3)*smoothstep(.45,.6,n3); c = mix(c, uSunCol*vec3(.97,1.,1.), line*.55*mix(.35, 1., sh)*(1. - far*.6));
+  if (uStarSea > .01) {                                                    // a sea as still as glass, full of stars
+    vec3 Q = reflect(-V, normalize(vec3((n2 - .5)*.05, 1., (n3 - .5)*.05))); float qy = max(Q.y, .001); vec2 a = vec2(atan(Q.z, Q.x)*38., asin(qy)*44.), i = floor(a), f = fract(a) - .5; float h = fract(sin(dot(i, vec2(127.1,311.7)))*43758.5453); vec2 oo = vec2(fract(h*57.3), fract(h*91.7)) - .5; float r = length((f - oo*.7)*vec2(sqrt(1. - min(qy*qy, .98)) + .15, 1.));
+    float band = dot(Q, normalize(vec3(.55,.30,.78))), mw = exp(-band*band*22.); vec3 q = texture(uNoise, vec2(atan(Q.z, Q.x)*.8, qy*1.7)).rgb; vec3 sc = mix(uSkyLow, uSkyMid, smoothstep(0., .26, qy)); sc = mix(sc, uSkyTop, smoothstep(.18,.80,qy)); sc += vec3(.95,.97,1.)*smoothstep(.10, .02, r)*step(.62, h)*(.7 + .3*sin(uTime*(1.5 + h*3.) + h*40.)) + mix(vec3(.30,.34,.62), vec3(.72,.52,.66), q.g)*mw*smoothstep(.30,.75,q.r*.7 + q.b*.3)*.5; c = mix(c, sc, uStarSea*.94); }
+  if (uShore > .01) {                                                      // shallow water shows the sand, and the last wave draws a white line
+    vec2 tq = (p - uTopRect.xy)/uTopRect.zw; float in_ = step(abs(tq.x - .5), .498)*step(abs(tq.y - .5), .498), dp; vec4 tt = texture(uTop, tq); dp = mix(9., vW.y - tt.r, in_*step(.99, tt.a)); float w = sin(t*.7 + n1*9.)*.16; vec3 shal = mix(uGroundA*vec3(.80,.98,.92), vec3(.26,.78,.76), smoothstep(0., 1.3, dp))*mix(uShadeCol, uSunCol, sh); c = mix(c, shal, (1. - smoothstep(.2, 4.2, dp))*.72*uShore);
+    float fo = smoothstep(.30 + w, .16 + w, dp + (n3 - .5)*.22) + smoothstep(.05, .0, abs(dp - .72 - w*1.6 + (n2 - .5)*.5) - .02)*.55*smoothstep(.40,.55,n3); c = mix(c, mix(uShadeCol*1.25, uSunCol, sh), clamp(fo, 0., 1.)*.85*uShore*(1. - far*.5)); }
+  float line = smoothstep(.015, .0, abs(n - .565) - .003 - .004*n3)*smoothstep(.45,.6,n3); c = mix(c, uSunCol*vec3(.97,1.,1.), line*.55*mix(.35, 1., sh)*(1. - far*.6)*(1. - uStarSea));
   // glitter
   vec2 gq = floor(p*vec2(5.,9.) + vec2(t*.6, 0.)); float gl = fract(sin(dot(gq, vec2(12.98,78.23)))*43758.5); float g = smoothstep(.90, .985, dot(R, uSunDir)); c += uSunCol*(g*1.1*sh + step(.985, gl)*step(.55, n2)*pow(max(dot(R, uSunDir), 0.), 6.)*1.4*sh*(1. - uNight));
   // petals and leaves drifting with the stream
@@ -413,7 +428,7 @@ void main(){
   float sun = smoothstep(.99935, .99955, sd)*(1. - uNight); c = mix(c, vec3(1.,.97,.86), sun);
   c += uSunCol*vec3(1.,.8,.5)*.35*pow(max(sd,0.), 220.)*(1. - uNight);
   // stars and moon
-  if (uNight > .3 && y > 0.) {
+  if (uNight > .3 && y > 0. && uCloudAmt < 1.8) {                          // no stars through heavy rain clouds
     vec2 a = vec2(atan(d.z, d.x)*38., asin(y)*44.); vec2 i = floor(a), f = fract(a) - .5; float h = h2(i);
     vec2 o = vec2(h2(i + 7.), h2(i + 13.)) - .5; float r = length((f - o*.7)*vec2(cos(asin(y))*1.0 + .15, 1.));
     float tw = .7 + .3*sin(uTime*(1.5 + h*3.) + h*40.); float st = smoothstep(.055 + .05*h2(i + 3.), .02, r)*step(.70, h)*tw;
@@ -548,10 +563,10 @@ precision highp float; in vec2 vUv; out vec4 o; uniform sampler2D tSrc; uniform 
 void main(){ vec2 d = (uSunP.xy - vUv)*uLen/8.; float s = 0., w = 1., t = 0.; vec2 u = vUv; for (int i = 0; i < 8; i++) { s += texture(tSrc, u).r*w; t += w; w *= .93; u += d; } o = vec4(s/t); }`;
 // ---------------------------------------------------------------- the town from straight above: r = height, g = is it meadow
 export const TOP_VS = /* glsl */`
-in vec3 position; in vec4 aInfo; uniform mat4 projectionMatrix, viewMatrix; out float vH; flat out float vG;
-void main(){ vH = position.y; int l = int(aInfo.x + .5); vG = l == L_grass ? 1. : 0.; gl_Position = projectionMatrix*viewMatrix*vec4(position, 1.); }`;
+in vec3 position; in vec3 normal; in vec4 color; in vec4 aInfo; uniform mat4 projectionMatrix, viewMatrix; out float vH; out float vG;
+void main(){ vH = position.y; int l = int(aInfo.x + .5); vG = l == L_grass ? 1. : 0.; if (int(aInfo.w + .5) == 17) vG = 1. - max(smoothstep(.22, .5, max(color.r, color.g)), smoothstep(.88, .72, normal.y)); gl_Position = projectionMatrix*viewMatrix*vec4(position, 1.); }`;
 export const TOP_FS = /* glsl */`
-in float vH; flat in float vG; layout(location=0) out vec4 o0; void main(){ o0 = vec4(vH, vG, 0., 1.); }`;
+in float vH; in float vG; layout(location=0) out vec4 o0; void main(){ o0 = vec4(vH, vG, 0., 1.); }`;
 export const CROWN_FS = /* glsl */`
 in vec2 vUv; flat in vec4 vI; uniform sampler2DArray uTex; layout(location=0) out vec4 o0; void main(){ if (vI.w > .5 || vI.z > 3.5 || texture(uTex, vec3(vUv, floor(vI.x + .5))).a < .4) discard; o0 = vec4(1.); }`;
 // ---------------------------------------------------------------- real grass around you: tufts of four blades, each finding its own ground
@@ -562,7 +577,7 @@ out vec3 vW; out vec4 vG; out vec2 vK; out float vZ; flat out vec4 vS;
 void main(){
   vec3 o = vec3(modelMatrix[3][0] + iOff.x, 0., modelMatrix[3][2] + iOff.y); vec2 tq = (o.xz - uTopRect.xy)/uTopRect.zw; vec4 t = texture(uTop, tq);
   float d = distance(o.xz, uCam.xz), big = texture(uNoise, o.xz*.013).g, sm = texture(uNoise, o.xz*.06 + .5).r, wild = smoothstep(.35, .75, big*.6 + sm*.4);
-  vS = seas(vec3(o.x, t.r, o.z)); float f = smoothstep(.72, .97, t.g)*(1. - smoothstep(uGrassR*.62, uGrassR, d + iOff.w*6.));
+  vS = seas(vec3(o.x, t.r, o.z)); vec2 pq = vec2(.62, .38)/uTopRect.zw, pr = vec2(-.38, .62)/uTopRect.zw; float edge = max(max(abs(texture(uTop, tq + pq).r - t.r), abs(texture(uTop, tq - pq).r - t.r)), max(abs(texture(uTop, tq + pr).r - t.r), abs(texture(uTop, tq - pr).r - t.r))); float f = step(edge, 1.1)*smoothstep(.72, .97, t.g)*(1. - smoothstep(uGrassR*.62, uGrassR, d + iOff.w*6.));
   float h = mix(.10, .40, wild)*(.65 + .7*iOff.z)*f*(1. - .55*vS.w)*(1. + .35*vS.z); if (h < .025) { gl_Position = vec4(2., 2., 2., 1.); return; }
   float bl = position.z, a = iOff.w*6.2832 + bl*1.7, y = position.y; vec2 dir = vec2(cos(a), sin(a)); float fl = step(.945, fract(iOff.z*7.31))*step(bl, .5)*step(.25, wild)*(1. - vS.w);
   h *= 1. + fl*.55*(1. + vS.z); float wd = (.011 + .0055*bl)*(1. + d*.055)*(fl > .5 ? .7 : 1.);

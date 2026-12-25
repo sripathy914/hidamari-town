@@ -1,0 +1,9 @@
+const G=__town.G,C=G.club,p=G.player,cr=C.crew,D=G.inp.down;C.s.met=true;G.story.s.step=8;C.town(true);sim(1);const far=()=>cr.on.map(a=>Math.hypot(a.x-p.x,a.z-p.z).toFixed(1)+'/'+(a.y-p.y).toFixed(1)).join(' ');
+const roof=G.life.ground.floor(-111,-92,60);let best=[0,0,0];for(let x=-150;x<150;x+=4)for(let z=-140;z<140;z+=4){const f=G.life.ground.floor(x,z,60);if(f>best[2]&&f<22)best=[x,z,f]}say2('high spot',best.map(v=>v.toFixed(1)).join());p.jumpTo(best[0],best[1],0,best[2]);cr.gather(p.x,p.z,0);sim(1.5);say2('up',where(),far());await shotNow('p0');const yaw=Math.atan2(-p.x,-p.z);
+G.inp.hits.add('jump');D.add('KeyW');D.add('Space');let k=0;sim(2.6,()=>{p.yaw=yaw});say2('gliding',where(),far(),cr.on.map(a=>a.glide?'g':'-').join(''));await shotNow('p1');sim(2.5,()=>{p.yaw=yaw});await shotNow('p2');say2('still',where(),far(),cr.on.map(a=>a.glide?'g':'-').join(''));sim(25,()=>{p.yaw=yaw;if(!p.air)return false});D.clear();sim(4);say2('down',where(),far());
+const mode=()=>p.mode+' shown '+cr.all.filter(a=>a.shown).length;p.jumpTo(0,120,0);sim(1.5);G.inp.hits.add('koi');sim(6);say2('koi',mode(),far());await shotNow('p3');D.add('KeyW');sim(5);D.clear();say2('flying',mode(),far());await shotNow('p4');sim(40,()=>{if(p.mode==='walk')return false;G.inp.hits.add('use')});sim(3);say2('off',mode(),where(),far());
+// the idlers when one stays behind
+C.toggle('mio');sim(1);const m=cr.by.mio;say2('mio waits',m.idler,m.x.toFixed(0),m.z.toFixed(0),'others',cr.on.length);p.jumpTo(m.x,m.z+3,3.14);sim(2);await shotNow('p5');sim(.1);say2('offer',G.act.best?.t);press('use',.5);say2('talk',!!G.act.talking);for(let i=0;i<8&&G.act.talking;i++)press('use',.6);C.toggle('mio');sim(1);say2('back',cr.on.length,far());
+// photo mode, night
+G.E.setHour(20);sim(1);await shotNow('p6');
+return {files:Object.fromEntries(Object.entries(PICS).map(([k,v])=>['town3_'+k+'.jpg',v])),log:LOG}

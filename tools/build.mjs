@@ -23,7 +23,8 @@ const r = await esbuild.build({
 const js = r.outputFiles[0].text.replace(/<\/script/gi, '<\\/script');
 // recordings travel inside the page as base64 text, so the game stays one file that works offline
 const pack = d => existsSync(resolve(root, 'assets', d)) ? readdirSync(resolve(root, 'assets', d)).filter(f => /\.(webm|bin)$/.test(f)).map(f => `<script type="text/plain" id="${d === 'model' ? 'mdl' : 'snd'}-${f.replace(/\.\w+$/, '')}">${readFileSync(resolve(root, 'assets', d, f)).toString('base64')}</script>`).join('\n') : '';
-const packed = ['music', 'sfx', 'model'].map(pack).join('\n');
+const pics = existsSync(resolve(root, 'assets/pics')) ? readdirSync(resolve(root, 'assets/pics')).filter(f => f.endsWith('.jpg')).map(f => `<script type="text/plain" id="pic-${f.slice(0, -4)}">${readFileSync(resolve(root, 'assets/pics', f)).toString('base64')}</script>`).join('\n') : '';
+const packed = ['music', 'sfx', 'model'].map(pack).join('\n') + '\n' + pics;
 const css = readFileSync(resolve(root, 'src/ui/style.css'), 'utf8');
 const url = process.env.SITE_URL ?? 'https://sripathy914.github.io/hidamari-town/', about = 'Glide over a hand-painted Japanese town, ring four bells and bring the seasons back. A cozy 3D adventure that plays in the browser.';
 const share = site ? `<meta name="description" content="${about}">

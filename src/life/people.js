@@ -144,9 +144,9 @@ export class People {
   update(dt, ctx) {
     this.t += dt; this.hour = ctx.hour; const h = ctx.hour, V = this.view, L = this.list, Pl = ctx.player; for (const g of this.G) if (g.k !== 'watch') this.play(g, dt); const road = ctx.blockers;
     // who is close to whom (only matters near the camera)
-    const near = []; for (const p of L) if (p.shown && !p.l && V.dist(p.x, p.z) < 95) near.push(p);
+    const near = []; for (const p of L) if (p.shown && !p.l && !p.pal && V.dist(p.x, p.z) < 95) near.push(p);
     for (const p of L) {
-      const out = p.hrs ? inHours(p.hrs, h) : SHARE[p.share](h) > p.rank; if (out !== p.shown && (ctx.jump || p.trip?.stage === 'seated' || !V.need(p.x, p.y + 1, p.z, 1, 160, 9))) { p.shown = out; p.mix = 1; } if (!p.shown) { p.vis = false; continue; } const d = V.dist(p.x, p.z);
+      if (p.pal) { if (p.vis && !this.trip) road.push({ x: p.x, z: p.z, y: p.y, r: .3 }); continue; } const out = p.hrs ? inHours(p.hrs, h) : SHARE[p.share](h) > p.rank; if (out !== p.shown && (ctx.jump || p.trip?.stage === 'seated' || !V.need(p.x, p.y + 1, p.z, 1, 160, 9))) { p.shown = out; p.mix = 1; } if (!p.shown) { p.vis = false; continue; } const d = V.dist(p.x, p.z);
       if (p.mode === 'walk') { p.close = null; if (d < 95 && !p.l) { p.close = []; for (const o of near) if (o !== p) { const q = (o.x - p.x) ** 2 + (o.z - p.z) ** 2; if (q < 20) p.close.push(o); } if (Pl && Math.abs(Pl.y - p.y) < 1.5) p.close.push(Pl); } if (p.talk) { p.v = damp(p.v, 0, 9, dt); this.setAct(p, p.hold ? 'wait' : 'talk'); p.yaw += clamp(wrapAngle(Math.atan2(Pl.x - p.x, Pl.z - p.z) - p.yaw) * 4, -3, 3) * dt; } else this.walker(p, dt); }
       else if (p.mode === 'follow') this.follower(p, dt); else if (p.mode === 'act') this.actor(p, dt, Pl, d);
       if (p.road && d < 220) road.push({ x: p.x, z: p.z, y: p.y, r: .3 }); p.vis = V.need(p.x, p.y + .9, p.z, 1.1, 175, 13); if (p.bike) this.cyc(p, dt); if (p.vis) this.pose(p, dt, d, Pl); else { p.handX = p.x; p.handY = p.y + .9; p.handZ = p.z; }
@@ -170,7 +170,7 @@ export class People {
     // face
     p.blink -= dt; if (p.blink < -.13) p.blink = 1.6 + this.r() * 4.4; const say = p.talk || p.mouth || (p.act === 'talk' && Math.sin(t * .55 + p.seed * 11) > -.3) || (p.act === 'sitTalk' && Math.sin(t * .6 + p.seed * 9) > 0), smile = p.happy || p.act === 'cheer' || p.act === 'wave' || (p.gl && p.greet), f = p.shut || p.blink < 0 ? 1 : say && (t * 7.3 + Math.sin(t * 3.1) * 2) % 2 < 1 ? 2 : smile ? 3 : 0, D = this.rig.data, q = p.row * 256; D[q + 224] = faceIndex(L.face ?? 0, f); D[q + 226] = p.l ? 1 : 0; this.rig.solve(p);
   }
-  draw() { this.rig.begin(); for (const p of this.rig.people) if (p.vis) this.rig.draw(p); this.rig.end(); const I = this.ballI; I.begin(); for (const b of this.balls) if (!b.hide && this.view.need(b.x, b.y, b.z, .2, 120)) I.put(mtx(b.x, b.y, b.z, 0, 0, 0, b.r, b.r, b.r), [...b.col, .5]); I.done(); }
+  draw() { this.rig.begin(); for (const p of this.rig.people) if (p.vis) this.rig.draw(p); this.rig.end(); const I = this.ballI; I.begin(); if (!this.trip) for (const b of this.balls) if (!b.hide && this.view.need(b.x, b.y, b.z, .2, 120)) I.put(mtx(b.x, b.y, b.z, 0, 0, 0, b.r, b.r, b.r), [...b.col, .5]); I.done(); }
 }
 const W_ = {}; function wrapT(p, T) { W_.look = p.look; W_.prop = p.prop; W_.seed = p.seed; W_.act = T; W_.seat = p.seat; W_.catchY = p.catchY; return W_; }
 const hexs = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16) / 255), pos = q => ({ x: q.x, z: q.z, yaw: q.yaw });

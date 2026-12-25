@@ -20,6 +20,7 @@ The town, textures, faces and people are made by code in `src/`. From elsewhere,
 | `src/life/wonders.js` | Sky Koi, Suzu, Ferris wheel, balloons, deer, rising winds, lights, rings, sky lanterns |
 | `src/game/story.js` | the story step by step (`s.step` 0 to 8), little films, the bells, the finale, where the lights lie |
 | `src/game/quests.js` | the people who need something: kittens, races, letters, fishing, photos, deer, fireworks, Sada's lantern, Kayal's seasons |
+| `src/trips` | the Adventure Club: `friends.js` (five friends and Mochi, how they follow, leap and glide), `club.js` (meeting them, going away, coming home, one trip from film to photo), `kit.js` (land, water, rocks, trees for far-away places), `places.js` (the list, in the order of the page and its umbrella colours) and one file for each place |
 | `src/ui` | title, map, notebook, settings, photo mode |
 
 ## Rules the code follows
@@ -37,8 +38,13 @@ The town, textures, faces and people are made by code in `src/`. From elsewhere,
 - Seasons are weights in the shaders (`uSeasA`, `uSeasB`); `E.turn(season, x, z, r)` lets a new one spread as a ring, `E.settle(season)` finishes it.
 - Heights: `ground.floor(x, z, feet)` knows roofs and the lower river bank. Pass the real feet height, never a big number, or people land on roofs.
 
+- A far-away place is one object: `land`, `build`, `props`, `setup`, `arrive` (the film), `stages` (each with `goal`, `on`, `each`, `offers`, `hint`, `chat`), `draw`, `photo`, `after`. `over` replaces sky and light colours; only names of existing uniforms work there. The town waits in memory and comes back at once.
+- Menu pictures lie in `assets/pics` (`<place>.jpg`, `f-<friend>.jpg`) and are photographs of the game: `tools/thumbs.sh`.
+
 ## Checking a change
 
+- `node tools/look.mjs <place> '[["a",[eye],[target],fov]]'` photographs a far-away place; `--play` lets a test player finish it (`tools/play/<place>.js`), `town1` to `town3` test the friends in town. `tools/tbench.json` measures the frame time of every place, `tools/recT0..2.json` record their sound.
+- `node tools/unbound.mjs` lists names that are used but never made. Only browser names may be left.
 - `node tools/shot.mjs views.json --prefix a_` photographs places without the game; `--game` runs the real game.
 - `tools/jam0..3.json` run the town for ten minutes and report the longest wait of any car and any walker.
 - `tools/gbench.json` measures frame times, `tools/rtA.json` and `rtB.json` count late frames in real time, the sound is recorded with `tools/rec*.json` (`recE` to `recH` without music) and judged with `python tools/listen.py out.jpg shots/*.wav`.

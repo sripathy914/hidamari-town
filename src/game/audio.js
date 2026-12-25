@@ -138,6 +138,7 @@ export class Audio {
   }
   // ------------------------------------------------------------ things that happen
   ground(x, z, y, inside) {
+    if (P.LAND) { const T = this.G.trip, s = T?.q.step ?? 'grass'; return y > P.LAND.h(x, z) + .25 && T?.q.deck !== null ? T?.q.deck ?? 'wood' : typeof s === 'function' ? s(x, z, y, T) : s; }
     if (inside) return 'wood'; if (z > 173 && z < 181 && x > 30 && x < 52) return 'wood'; if (P.onPavement(x, z) || Math.abs(x) < 6 || y > 1 && z < 101) return 'stone';
     if (hypot(x - 205, z + 195) < 58) return hypot(x - 208, z + 198) < 14 || Math.abs((x - 154.8) + (z + 144.8)) < 3 ? 'stone' : 'grass';
     if (x > 52 && x < 144 && z > -112 && z < -54 || hypot(x + 113, z + 95) < 15) return 'gravel'; if (z > 120 && z < 248 || x < -122 && x > -174 && z > 62.6 && z < 89 || z > 281 || z < -178) return 'grass'; return 'stone';
@@ -150,6 +151,7 @@ export class Audio {
       case 'open': return this.play('cloth', { g: .052, rate: r.range(.86, .98) });
       case 'grab': return this.play('grassy', { g: .07, rate: .8 });
       case 'light': return this.play('gong', { g: .042, rate: 2 * [1, 1.125, 1.25, 1.5, 1.667][(this.lp = (this.lp ?? 0) + 1) % 5], wet: .6 });
+      case 'bellnote': return this.play('gong', { g: .06, rate: 1.6 * (o.rate ?? 1), wet: .5 });
       case 'gong': this.duck(9); return this.play('gong', { g: .15, wet: .5 });
       case 'splash': return this.play('splash', { g: .16, wet: .1 });
       case 'drum': return this.play('boom', { g: .22, rate: 1.7, wet: .3 });
@@ -184,6 +186,7 @@ export class Audio {
   update(dt) {
     if (!this.on) return this.forget(); this.t += dt; this.life(); const G = this.G, L = G.life, p = G.player, [x, y, z] = p.eye, h = G.E.hour, me = p.ride?.V, car = p.veh?.k === 'car', ins = !!me || car, day = h > 5.4 && h < 18.4, m = ins ? .35 : 1;
     if (this.ducked && this.t > this.duckT) { this.ducked = false; this.levels(); } if (this.wasIn !== ins) { this.wasIn = ins; this.air.frequency.setTargetAtTime(ins ? 700 : 9000, this.ctx.currentTime, .4); }
+    if (G.trip) return this.away(h);
     const box = (a, b, c, d) => hypot(Math.max(a - x, 0, x - c), Math.max(b - z, 0, z - d)), near = (d, R) => 1 / (1 + (d / R) ** 2) * (1 - smooth(R * 3, R * 5, d));
     // the air: it comes and goes, and between the gusts there is nothing
     const t = this.t, gust = clamp(.45 + .34 * S(t * .19) + .24 * S(t * .071 + 1.3) + .12 * S(t * .43 + 4)), open = .5 + .5 * smooth(118, 140, z) + .4 * smooth(4, 18, y), green = Math.max(near(hypot(x - 205, z + 195), 34), near(box(-174, 63, -112, 89), 9));
@@ -211,6 +214,12 @@ export class Audio {
     // the hour: the school bell, and the evening tune
     const was = this.hr ?? h; this.hr = h; if (h !== was && Math.abs(h - was) < .3) for (const [T0, k, g, R] of [[8.5, 'chime', .07, 70], [12.25, 'chime', .07, 70], [15.5, 'chime', .07, 70], [17, 'dusk', .06, 0]]) if (was < T0 && h >= T0) { const d = hypot(98 - x, -110 - z), a = g * (R ? near(d, R) : 1); if (a > .008) { this.play(k, { g: a, wet: .5, pan: this.pan(98 - x, -110 - z, d) * .4, to: this.air }); this.duck(k === 'dusk' ? 17 : 10); } }
     this.music(h);
+  }
+  // in a far-away place: soft air, its own water and leaves, a bird now and then
+  away(h) {
+    const G = this.G, p = G.player, A = G.trip.q.air2 ?? {}, t = this.t, gust = clamp(.45 + .34 * S(t * .19) + .24 * S(t * .071 + 1.3) + .12 * S(t * .43 + 4)), v = p.mode === 'trip' ? p.ctl?.wind?.(p) ?? 0 : p.glide ? smooth(4, 15, hypot(p.vx, p.vz)) : p.air ? .7 * smooth(6, 16, -p.vy) : 0, val = k => typeof A[k] === 'function' ? A[k](p, G.trip) : A[k] ?? 0;
+    for (const id in this.loops) if (!['glide', 'wind', 'leaves', 'river'].includes(id)) this.hum(id, 'roll', 0); this.hum('glide', 'glide', G.state === 'play' && !A.still ? .058 * v : 0, .82 + .34 * v); this.hum('wind', 'wind', (A.wind ?? 1) * (.010 + .028 * gust)); this.hum('leaves', 'leaves', .022 * gust * gust * val('leaves'), 1, .2); this.hum('river', 'river', .07 * val('water'));
+    const some = (k, g) => this.play(k, { g: g * r.range(.6, 1.1), pan: r.range(-.7, .7), rate: r.range(.96, 1.03), wet: .7, to: this.air }), B = A.birds ?? []; if (B.length) this.every('far', A.every ?? 14, (A.every ?? 14) * 2.6, () => { const k = B[Math.floor(r() * B.length)]; some(k, k === 'owl' ? .05 : k === 'nightin' ? .02 : .038); }); this.music(h);
   }
   // Slow piano and strings. One piece at a time; when it has faded out the town has a while to itself.
   music(h) {

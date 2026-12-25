@@ -10,7 +10,10 @@ export const SIGNALS = ['c', 'd', 'f', 'g', 'h', 'k', 'l'];
 
 // ------------------------------------------------------------------ heights
 export const HILL = { x: 205, z: -195, R: 62, H: 26, top: 22 };
-export const WATER_Y = -1.75;
+export let WATER_Y = -1.75;
+// Away from town (src/trips) another land lies under your feet: { h(x, z), water }. null = Hidamari itself.
+export let LAND = null;
+export const setLand = L => { LAND = L; WATER_Y = L ? L.water : -1.75; };
 const PROF = [[120, 0], [134, 2.8], [138, 2.8], [150, -.8], [178, -.8], [181, -3], [207, -3], [210, -.8], [218, -.8], [230, 2.8], [234, 2.8], [248, 0]];
 export function valleyY(z) { if (z <= 120 || z >= 248) return 0; let i = 0; while (PROF[i + 1][0] < z) i++; const a = PROF[i], b = PROF[i + 1]; return a[1] === b[1] ? a[1] : lerp(a[1], b[1], smooth(0, 1, (z - a[0]) / (b[0] - a[0])) * .5 + .5 * (z - a[0]) / (b[0] - a[0])); }
 export const roadY = z => z < 103 || z > 266 ? 0 : z < 134 ? 3.4 * smooth(103, 134, z) : z > 234 ? 3.4 * (1 - smooth(234, 266, z)) : 3.4;
@@ -23,6 +26,7 @@ export function hillY(x, z, kind = -1) {
   const d = railDist(x, z); if (d > 10) return h; const f = mouth(x, z); if (f < -6) return h; h = lerp(h, Math.min(h, 9.7), smooth(-6, -.6, f) * smooth(10, 5.5, d)); if (kind < 0 ? f > 0 : kind === 1) h *= smooth(3.6, 7.5, d); return h;
 }
 export function groundY(x, z) {
+  if (LAND) return LAND.h(x, z);
   if (x > 140 && z < -130) return hillY(x, z);
   if (z <= 101 || z >= 268) return 0; let y = valleyY(z);
   for (const b of BRIDGES) { const d = Math.abs(x - b); if (d < 14 && (z < 138.5 || z > 229.5)) { const r = roadY(z); if (r > y) y = lerp(r - .02, y, smooth(6.2, 13.5, d)); } }
@@ -31,6 +35,7 @@ export function groundY(x, z) {
 const railYz = z => z < 74 || z > 296 ? .3 : z < 132 ? lerp(.3, 3.25, smooth(74, 132, z)) : z > 236 ? lerp(3.25, .3, smooth(236, 296, z)) : 3.25;
 // what you stand on: pavements, bridge decks, ground
 export function surfaceY(x, z, feet = 0) {
+  if (LAND) return LAND.h(x, z);
   for (const b of BRIDGES) if (Math.abs(x - b) < 6.05 && z > 101 && z < 268) { const r = roadY(z) + (Math.abs(x - b) > RW ? KERB : 0); if (z < 138 || z > 230 || feet > r - 1.4) return r; }
   const g = groundY(x, z); if (g > .3 || g < -.3) return g; return g + (onPavement(x, z) ? KERB : 0);
 }

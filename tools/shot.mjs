@@ -17,7 +17,7 @@ const views = JSON.parse(existsSync(raw) ? readFileSync(raw, 'utf8') : raw);
 
 const chrome = process.env.CHROME ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const profile = mkdtempSync(join(tmpdir(), 'hidamari-'));
-const port = 9300 + Math.floor(Math.random() * 600);
+const port = 10000 + (process.pid * 7 + Math.floor(Math.random() * 7)) % 38000;
 const proc = spawn(chrome, [
   '--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`,
   `--window-size=${W},${H}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions',

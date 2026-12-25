@@ -1,0 +1,110 @@
+// The Adventure Club: who walks with you in town, the list of far-away places, and one Trip while you are there.
+// A place (see the files next to this one) says what its country looks like, builds it, and plays its adventure in stages.
+import * as P from '../world/plan.js';
+import { U } from '../render/engine.js';
+import { Ground } from '../world/ground.js';
+import { BOUNDS } from '../game/player.js';
+import { lampMap } from '../world/town.js';
+import { Crew, CREW } from './friends.js';
+import { Build, GEO, F, rng, clamp, lerp, smooth, hypot, damp, wrapAngle, TAU, mtx, hex, PI } from './kit.js';
+import { PLACES } from './places.js';
+export { PLACES, CREW };
+export const UMBRELLAS = [['Festival red', '#e25040'], ['Cedar', '#3f9a6a'], ['Fresh snow', '#e9f2ff'], ['High sky', '#7cc4ea'], ['Old moss', '#8fae5a'], ['Coral', '#ff8f7a'], ['Stardust', '#8f7fe0'], ['Treasure', '#f4b93a'], ['Bamboo dusk', '#4f8f86'], ['Ladybird', '#d8342e'], ['Lighthouse', '#3f5fa8'], ['Maple', '#e8743a'], ['Milky Way', '#4a4fa0']];
+const ALBUM = 'hidamari-album-1', sleep = ms => new Promise(f => setTimeout(f, ms)), ease = u => u * u * (3 - 2 * u), mix3 = (a, b, u) => a.map((v, i) => lerp(v, b[i], u));
+// a folded golden crane
+const craneModel = b => { const m = F('#ffcf4a', { fl: 6 }), d = F('#e8a92e', { fl: 6 }), T = (a, c, e, q) => { b.tri3(a, c, e, q); b.tri3(c, a, e, q); }; T([0, 0, .16], [0, .02, -.16], [.44, .20, -.02], m); T([0, .02, -.16], [0, 0, .16], [-.44, .20, -.02], m); T([0, 0, .16], [.05, -.08, 0], [0, .02, -.16], d); T([0, 0, .16], [-.05, -.08, 0], [0, .02, -.16], d); T([.03, 0, .12], [-.03, 0, .12], [0, .30, .32], d); T([0, .30, .32], [0, .25, .30], [0, .22, .44], m); T([.03, 0, -.12], [-.03, 0, -.12], [0, .30, -.40], d); };
+
+export class Club {
+  constructor(G, s = {}) { this.G = G; this.s = { met: false, with: CREW.map(c => c.k), um: 0, trips: {}, ...s }; this.crew = new Crew(G); this.trip = null; this.busy = false; this.album = {}; try { this.album = JSON.parse(localStorage.getItem(ALBUM) || '{}'); } catch { } this.paint(); }
+  save() { return this.s; }
+  paint() { this.G.life.wonders.umC = hex(UMBRELLAS[this.s.um]?.[1] ?? UMBRELLAS[0][1]); }
+  get done() { return PLACES.filter(q => this.s.trips[q.id]?.n).length; }
+  get cranes() { return PLACES.reduce((n, q) => n + (this.s.trips[q.id]?.cr?.length ?? 0), 0); }
+  has(i) { return i === 0 || !!this.s.trips[PLACES[i - 1]?.id]?.n; }                            // umbrella colours: one for every place
+  // ------------------------------------------------------------ in town
+  lot() { return this.lotP ??= P.PLACES.find(q => q.id === 'akichi'); }
+  town(now) { const G = this.G, p = G.player, w = this.s.met ? this.s.with : []; if (now) { this.crew.gather(p.x, p.z, p.yaw, w); this.idlers(); } }
+  // the ones who stay behind wait on the vacant lot
+  idlers() { const q = this.lot(), g = this.G.life.ground, w = this.s.met ? this.s.with : []; let n = 0; for (const p of this.crew.all) if (!w.includes(p.pal.k)) { const [dx, dz, yaw, act] = [[-2.2, 7.4, 2.2, 'gaze'], [.2, 8.6, 3.0, 'cheer'], [2.4, 7.6, -2.4, 'front'], [-3.6, 9.4, 1.6, 'phone'], [1.4, 10.6, 3.4, 'crouch']][n++]; const x = q.x + dx, z = q.z - dz; const o = [x, z]; g.push(o, .4, 0); this.crew.set(p, true); this.crew.place(p, o[0], g.floor(o[0], o[1], .4), o[1], yaw); if (act === 'phone') p.prop = { parts: ['pBook'] }; else p.prop = null; this.crew.stay(p, act, yaw); p.idler = true; } else p.idler = false; if (!w.length) { const d = this.crew.dog; d.on = true; this.G.life.things.pals = [d]; d.x = q.x + .4; d.z = q.z - 6.4; d.y = g.floor(d.x, d.z, .4); d.job = { x: d.x, z: d.z }; } }
+  toggle(k) { const w = this.s.with, i = w.indexOf(k); i < 0 ? w.push(k) : w.splice(i, 1); this.s.met = true; const p = this.crew.by[k], pl = this.G.player; if (!this.trip) { if (i < 0) { p.idler = false; p.job = null; this.crew.place(p, pl.x - Math.sin(pl.yaw) * 1.8, pl.y, pl.z - Math.cos(pl.yaw) * 1.8, pl.yaw); this.crew.set(p, true); this.crew.puff(p); if (this.crew.dog.job) this.crew.dog.job = null; } else this.idlers(); } this.G.save(); }
+  update(dt) {
+    const G = this.G, p = G.player, S = G.story, C = this.crew; if (S.s.step < 1) return; const out = S.riding || S.s.step === 7 || (p.mode === 'ride' || p.mode === 'wheel' || p.veh?.k === 'car' || p.veh?.k === 'boat');
+    if (!this.placed) { this.placed = true; this.town(true); } if (out !== !!this.out) { this.out = out; for (const q of C.all) if (!q.idler) { if (out) { C.puff(q); C.set(q, false); } else { C.set(q, true); C.place(q, p.x, p.y, p.z, p.yaw); } } if (out) { C.dog.on = false; G.life.things.pals = []; } else { C.gather(p.x, p.z, p.yaw, this.s.met ? this.s.with : []); this.idlers(); } }
+    // on the koi's back there is room for everybody
+    const koi = p.mode === 'koi', b = G.life.wonders.big; if (koi !== !!this.koi) { this.koi = koi; let n = 0; for (const q of C.all) if (!q.idler) { if (koi) { const [z, x] = [[.20, .040], [.20, -.040], [.12, .046], [.12, -.046], [.045, .044]][n++]; C.drive(q, (q, dt, A) => { const b = G.life.wonders.big; if (!b) return 'idle'; const s = Math.sin(b.yaw), c = Math.cos(b.yaw), y = .110; q.x = b.x + (s * z + c * x) * b.s; q.z = b.z + (c * z - s * x) * b.s; q.y = b.y + (y - z * Math.sin(b.pitch ?? 0)) * b.s - .42; q.yaw = b.yaw; q.seat = .42; return 'swing'; }); } else { C.free(q); q.seat = undefined; C.place(q, p.x, p.y, p.z, p.yaw); } } void b; }
+    if (!this.s.met && S.s.step >= 2 && G.state === 'play' && !S.speech && !S.cut && !G.act.talking && (this.call = (this.call ?? 12) - dt) < 0) { this.call = 240; G.ui.toast('Somebody is waving', G.ui.root.classList.contains('istouch') ? 'Five children and a dog, on the vacant lot by your house. Or tap Club.' : 'Five children and a dog, on the vacant lot by your house. Or press G.', 'bell'); }
+    if (!this.s.met && S.s.step >= 2 && !S.speech && !S.cut && !G.act.talking && hypot(p.x - this.lot().x, p.z - this.lot().z + 6) < 9 && !p.air) { this.s.met = true; for (const q of C.all) { q.idler = false; C.free(q); } C.dog.job = null; S.say(['Stop right there! You flew over the roofs, didn\'t you? We saw everything!', 'I am Akane. That is Riku, Daigo, Mio, and little Nila. And Mochi. We are the Hidamari Adventure Club!', 'We found twelve places that are on no map. A forest that whispers, a sea full of stars, a room where we were as small as beetles!', 'From now on we walk with you. Press G whenever you feel like an adventure, and pick a place.'], () => { G.ui.gift('The Adventure Club', G.ui.root.classList.contains('istouch') ? 'Five friends and a dog come with you. The Club button opens twelve far-away places.' : 'Five friends and a dog come with you. Press G for twelve far-away places.'); G.save(); }, ['Akane', 'Leader of the Adventure Club']); }
+    C.update(dt);
+  }
+  talk(q) { const T = this.trip; if (T) { const h = T.hint(q.pal.k); if (h) return { lines: [].concat(h) }; } const H = q.pal.hail; q.hi = ((q.hi ?? -1) + 1) % H.length; const L = [H[q.hi]]; if (!T && !q.idler) { const next = PLACES.find(a => !this.s.trips[a.id]?.n); L.push(next ? `Shall we go to the ${next.name.replace(/^The /, '')}? Press G and we are off!` : 'Twelve places, twelve adventures! Let\'s do our favourite again. Which was yours?'); } return { lines: L }; }
+  // ------------------------------------------------------------ going away and coming home
+  async go(id) {
+    const G = this.G, q = PLACES.find(a => a.id === id); if (this.busy || !q) return; this.busy = true; G.ui.close(true); G.resume(); G.act.hush(); const S = G.story, p = G.player, C = this.crew; S.speech = null; G.ui.unsay(); S.quests.race = S.quests.game = S.trail = null; G.ui.banner(''); this.s.met = true;
+    try {
+      if (!this.trip) { G.save(); p.leave(); p.body.seat = undefined; for (const a of C.all) { a.idler = false; C.free(a); } this.out = this.koi = false; if (!G.fast) { C.gather(p.x, p.z, p.yaw, null, 2.0); for (const a of C.on) C.puff(a); await this.liftOff(q); } } else if (!G.fast) await sleep(10);
+      const veil = G.ui.journey(q, this.album[id]); await sleep(G.fast ? 10 : 520); G.loading = true; const t0 = performance.now(); if (this.trip) this.trip.close(); const T = new Trip(this, q); await T.open(u => veil.set(u)); this.trip = G.trip = G.life.trip = T; G.life.people.trip = true; const left = (G.fast ? 0 : 2600) - (performance.now() - t0); if (left > 0) await sleep(left); G.loading = false; veil.done(); T.begin();
+    } catch (e) { console.error('trip', e); G.loading = false; this.busy = false; throw e; } this.busy = false;
+  }
+  // a wind comes up, seven umbrellas open, and the roofs grow small
+  liftOff(q) { const G = this.G, p = G.player, C = this.crew, S = G.story, x = p.x, y = p.y, z = p.z, yaw = p.yaw, L = [p.body, ...C.on]; return new Promise(done => { let k = 0; const rise = (u, t) => { k = t; const e = Math.max(0, t - 1.1); p.y = y + e * e * 1.5; p.air = e > 0; p.glide = e > .15; p.vy = e * 3; p.vx = p.vz = 0; for (const a of C.on) { const h = Math.max(0, t - 1.1 - a.i * .12); if (!a.job) { const bx = a.x, bz = a.z, by = a.y, i = a.i; C.drive(a, (a, dt, A) => { const h = Math.max(0, k - 1.1 - i * .12); a.y = by + h * h * 1.5; a.x = bx + Math.sin(k * 1.2 + i) * .1 * h; a.z = bz + Math.cos(k * 1.1 + i) * .1 * h; if (h > 0) { a.air = true; a.glide = h > .15; a.vy = h * 3; return 'air'; } return 'cheer'; }); } void h; } }; G.audio.ev('open'); S.film([{ d: 3.6, fov: 58, cap: 'Umbrellas up!', eye: u => [x + Math.sin(yaw + .5) * (5.4 + 2 * u), y + 1.2 + 1.5 * u, z + Math.cos(yaw + .5) * (5.4 + 2 * u)], look: (u, t) => [x, y + 1.3 + Math.max(0, t - 1.1) ** 2 * 1.35, z], each: rise, on: () => { p.act = null; } }], () => { p.air = p.glide = false; p.vy = 0; p.x = x; p.y = y; p.z = z; C.freeAll(); for (const a of C.all) { a.air = a.glide = false; } done(); }, false); void L; }); }
+  async home() {
+    const G = this.G; if (this.busy || !this.trip) return; this.busy = true; G.ui.close(true); G.resume(); G.act.hush(); const veil = G.ui.journey(null); await sleep(G.fast ? 10 : 520); G.loading = true; this.quit(); await sleep(G.fast ? 10 : 700); G.loading = false; veil.done(); this.busy = false; G.save();
+  }
+  // back in town at once, on the spot where you left
+  quit() { const G = this.G, S = G.story, p = G.player, s = G.pos ?? [G.meta.home.x, G.meta.home.z, G.meta.home.yaw]; if (S.cut) { S.cut.done = null; S.endFilm(); } S.speech = null; G.ui.unsay(); this.trip.close(); G.life.people.trip = false; this.trip = G.trip = G.life.trip = null; p.jumpTo(s[0], s[1], s[2], s[3]); G.jump = true; this.placed = false; this.out = this.koi = false; S.fill(); }
+  keepPhoto(id, url) { this.album[id] = url; try { localStorage.setItem(ALBUM, JSON.stringify(this.album)); } catch { } }
+}
+
+export class Trip {
+  constructor(club, q) { this.club = club; this.G = club.G; this.q = q; this.crew = club.crew; this.t = 0; this.time = 0; this.si = -1; this.items = []; this.later = []; this.I = {}; this.r = rng(q.seed ?? 5); this.ended = false; this.said = new Set(); }
+  get p() { return this.G.player; } get fx() { return this.G.life.things.fx; } get W() { return this.G.life.wonders; } get ground() { return this.G.life.ground; }
+  rec() { return this.club.s.trips[this.q.id] ??= { n: 0, cr: [] }; }
+  // ------------------------------------------------------------ building the place
+  async open(set = () => { }) {
+    const G = this.G, E = G.E, L = G.life, W = L.wonders, q = this.q, tick = () => new Promise(f => setTimeout(f, 0)); this.keep = { ground: L.ground, lifts: W.lifts, herd: W.herd, big: W.big, spark: W.spark, lamps: W.lamps, rings: W.rings, suz: W.suz, bounds: BOUNDS.slice(), aerial: G.ui.map.img, song: G.audio.song, dof: 0, marks: L.things.marks }; const C = this.crew; C.freeAll(); G.route = null; L.things.marks = null; G.lapse = null;
+    E.leaveFor('away'); W.away = true; W.lifts = []; W.herd = []; W.big = null; W.spark = []; W.lamps = []; W.rings = []; W.suz = null; L.things.gulls = []; L.things.guests = []; L.things.pals = [];
+    const b = this.b = new Build(), r = this.r; this.meta = { lamps: [], seats: [], bells: [] }; this.land = q.land(r, this); P.setLand(this.land); const B = q.bounds ?? [-110, -110, 110, 110]; B.forEach((v, i) => { BOUNDS[i] = v; }); set(.2); await tick(); b.sway = 1; q.build(b, r, this); set(.55); await tick(); b.bake(E); if (q.sea) q.sea(E, this); set(.7); await tick();
+    const O = q.over ?? {}; E.over = null; E.settle(q.season ?? 1); E.over = { ...O }; U.uHazeK.value = q.haze ?? .0021; U.uAir.value = q.air ?? 1; U.uDeep.value = q.deep ?? 0; U.uShore.value = q.shore ?? 0; U.uStarSea.value = q.starSea ?? 0; U.uCloudAmt.value = q.clouds ?? 1; U.uGroundA.value.set(...hex(q.sand ?? '#d9bf90')); U.uGroundB.value.set(...hex(q.stone ?? '#8f8a9c')); E.setHour(q.hour ?? 10); if (q.stars !== undefined) this.starry = q.stars;
+    L.ground = new Ground({ solids: b.solids, decks: b.decks, roofs: b.roofs }); E.makeTop(); lampMap(E, this.meta); set(.85); await tick(); if (q.far) { const f = new Build(); q.far(f, r, this); f.bake(E, false); }
+    const c = q.view ?? [0, 0, 110]; if (G.fast) { const o = document.createElement('canvas'); o.width = o.height = 8; o.world = [c[0] - c[2], c[1] - c[2], 2 * c[2]]; G.ui.map.img = o; } else G.ui.map.img = E.aerial(1024, c[0], c[1], c[2]); this.I.crane = E.addInst(GEO(craneModel), 3, { shadow: false }); q.props?.(this); set(1); await tick();
+  }
+  inst(k, f, max = 1, o) { return this.I[k] = this.G.E.addInst(GEO(f), max, o); }
+  begin() {
+    const G = this.G, q = this.q, p = G.player, [x, z, yaw, y] = q.start; p.leave(); p.jumpTo(x, z, yaw, y ?? this.ground.floor(x, z, 60)); p.grip = 9; if (this.land.h(x, z) < P.WATER_Y && y === undefined) p.y = P.WATER_Y; this.crew.gather(p.x, p.z, yaw); this.start = [p.x, p.z, yaw, p.y]; const got = this.rec().cr; this.cranes = (q.cranes ?? []).map(([a, b, c], i) => ({ x: a, z: b, y: (c === undefined || c < 90 ? this.ground.floor(a, b, c === undefined ? this.land.h(a, b) + .5 : c) + 1.1 : c - 100), i, got: got.includes(i) }));
+    G.audio.song = q.song ?? null; q.setup?.(this); this.crew.next = 16; G.jump = true; const title = () => G.ui.title2(q.jp, q.name, q.sub); if (G.fast) { this.next(); return; }
+    const S = q.arrive?.(this) ?? [{ d: 6.5, fov: 60, eye: u => mix3([x - Math.sin(yaw) * 26 + Math.cos(yaw) * 14, p.y + 17, z - Math.cos(yaw) * 26 - Math.sin(yaw) * 14], [x - Math.sin(yaw) * 6, p.y + 2.6, z - Math.cos(yaw) * 6], ease(u)), look: u => mix3([x + Math.sin(yaw) * 20, p.y + 3, z + Math.cos(yaw) * 20], [x + Math.sin(yaw) * 6, p.y + 1.5, z + Math.cos(yaw) * 6], ease(u)) }]; const on0 = S[0].on; S[0].on = () => { on0?.(); setTimeout(title, 500); }; G.story.film(S, () => { p.yaw = yaw; p.pitch = -.05; this.next(); });
+  }
+  close() {
+    const G = this.G, E = G.E, L = G.life, W = L.wonders, k = this.keep; this.q.close?.(this); G.player.leave(); G.player.mode = 'walk'; this.crew.freeAll(); for (const p of this.crew.all) { p.lamp = null; p.prop = null; p.gone = false; p.seat = undefined; } G.ui.bubble(null); G.ui.banner(''); P.setLand(null); k.bounds.forEach((v, i) => { BOUNDS[i] = v; }); L.ground = k.ground; Object.assign(W, { away: false, lifts: k.lifts, herd: k.herd, big: k.big, spark: k.spark, lamps: k.lamps, rings: k.rings, suz: k.suz }); L.things.marks = k.marks; L.things.gulls = L.things.guests = null; U.uDeep.value = U.uShore.value = U.uStarSea.value = 0; U.uCloudAmt.value = 1; U.uWind.value = 1; G.ui.map.img = k.aerial; G.audio.song = null; E.backTo('town'); G.season = E.season; G.E.setHour(E.hour);
+  }
+  // ------------------------------------------------------------ telling the adventure
+  next() { this.si++; const s = this.q.stages[this.si]; if (!s) return this.win(); this.st = 0; this.stage = s; s.on?.(this); }
+  to(i) { this.si = i - 1; this.next(); }
+  say(k, t, sec) { this.crew.say(k, t, sec); }
+  once(id, k, t) { if (this.said.has(id)) return; this.said.add(id); k === 'toast' ? this.G.ui.toast(t[0], t[1]) : this.say(k, t); }
+  talk(k, lines, then) { const c = CREW.find(c => c.k === k); this.G.story.say([].concat(lines), then, c ? [c.name, c.role] : [k, '']); }
+  film(shots, done, skip) { this.G.story.film(shots, done, skip); }
+  near(x, z, R, y) { const p = this.p; return hypot(p.x - x, p.z - z) < R && (y === undefined || Math.abs(p.y - y) < 2.4); }
+  floor(x, z, y) { return this.ground.floor(x, z, y ?? this.land.h(x, z) + .5); }
+  goal() { if (this.G.story.cut || this.off) return null; if (this.ended) { const n = this.rec().cr.length, N = this.cranes.length; return { t: 'Look around as long as you like', sub: n < N ? `${n} of ${N} golden cranes. G takes everybody home` : 'All cranes found. G takes everybody home', n: '✓' }; } const g = this.stage?.goal; return typeof g === 'function' ? g(this) : g ?? null; }
+  hint(k) { const h = this.ended ? null : this.stage?.hint; const v = typeof h === 'function' ? h(this, k) : h; return v && typeof v === 'object' && !Array.isArray(v) ? v[k] ?? v.akane : v; }
+  chat() { return this.ended ? this.q.after ?? this.q.chat : this.stage?.chat ?? this.q.chat; }
+  offers(add, near) { this.stage?.offers?.(this, add, near); this.q.offers?.(this, add, near); if (this.stage && this.offer) for (const o of this.offer) if (!o.off) add(near(o.x, o.z, o.R ?? 2.2, o.y ?? this.p.y) * (o.w ?? 1.5), typeof o.t === 'function' ? o.t(this) : o.t, () => o.run(this, o)); }
+  fell() { const L = this.q.fall ?? [['akane', 'Caught you! Hold on to the umbrella next time.'], ['daigo', 'Up you come. Nothing broken?'], ['riku', 'Ten points for the splash!'], ['nila', 'The wind brought you back. It likes you.']], [k, t] = L[Math.floor(Math.random() * L.length)]; this.after(.7, () => this.say(k, t)); this.onfall?.(); }
+  after(sec, f) { this.later.push({ t: sec, f }); }                                             // in the game's own time, so a pause pauses it too
+  pop(x, y, z) { this.G.story.pop = { x, y, z, t: 0 }; }
+  update(dt, I) {
+    this.t += dt; const G = this.G, p = this.p, cut = !!G.story.cut; if (this.later.length) { const D = this.later.filter(q => (q.t -= dt) <= 0); this.later = this.later.filter(q => q.t > 0); for (const q of D) q.f(); } if (!this.ended && !cut) this.time += dt; this.st += dt; if (this.stage && !this.ended && !cut) { const s = this.stage; if (s.each?.(this, dt, I) === true && this.stage === s) this.next(); } this.q.each?.(this, dt, I, cut);
+    for (const q of this.items) { if (q.off || cut) continue; const y = p.y + 1, d = Math.hypot(q.x - p.x, q.y - y, q.z - p.z); if (q.take || d < (q.r ?? 2.2)) { q.take = (q.take ?? 0) + dt; const k = 1 - Math.exp(-dt * (5 + q.take * 16)); q.x += (p.x - q.x) * k; q.y += (y - q.y) * k; q.z += (p.z - q.z) * k; if (Math.hypot(q.x - p.x, q.y - y, q.z - p.z) < .5) { q.off = true; G.audio.ev('light'); this.pop(p.x, p.y + 1.1, p.z); q.got?.(this, q); } } } if (this.items.some(q => q.off)) this.items = this.items.filter(q => !q.off); this.W.spark = this.items.filter(q => !q.kind);
+    for (const c of this.cranes) if (!c.got && !cut && Math.hypot(c.x - p.x, c.y - p.y - .9, c.z - p.z) < 1.7) { c.got = true; const r = this.rec(); if (!r.cr.includes(c.i)) r.cr.push(c.i); G.audio.ev('light'); this.pop(c.x, c.y, c.z); G.ui.toast('A golden crane!', `${r.cr.length} of ${this.cranes.length} here, ${this.club.cranes} of ${PLACES.length * 3} in all`, 'ok'); G.save(); }
+    this.crew.update(cut && !this.live ? dt : dt);
+  }
+  draw() { const I = this.I, t = this.t; for (const k in I) I[k].begin(); for (const c of this.cranes ?? []) if (!c.got) { I.crane.put(mtx(c.x, c.y + Math.sin(t * 1.6 + c.i) * .12, c.z, t * .9 + c.i, 0, Math.sin(t * 2.2) * .12, 1.5, 1.5, 1.5), [1, 1, 1, .5]); this.fx.put(c.x, c.y, c.z, 1.1, 1, .8, .3, .32, 0); } this.q.draw?.(this, I, this.fx, t); for (const k in I) I[k].done(); }
+  // ------------------------------------------------------------ the end: everybody into the picture
+  win(o = {}) {
+    if (this.ended) return; this.ended = true; const G = this.G, p = this.p, C = this.crew, q = this.q, rec = this.rec(), first = !rec.n; rec.n++; if (!rec.t || this.time < rec.t) rec.t = Math.round(this.time); if (o.score !== undefined) rec.best = Math.max(rec.best ?? 0, o.score); G.save(); const [x, z, yaw, y] = q.photo ?? [p.x, p.z, p.yaw, p.y]; G.ui.banner('');
+    G.fadeTo(() => { p.jumpTo(x, z, yaw + PI, y); C.freeAll(); p.yaw = yaw; p.body.yaw = yaw; p.act = 'cheer'; p.actT = 0; const S = [[-1.0, -.15], [1.0, -.1], [-1.9, -.55], [1.95, -.5], [.55, -1.15]], cy = Math.cos(yaw), sy = Math.sin(yaw); C.on.forEach((a, i) => { const [l, f] = a.pal.k === 'nila' ? [-.55, .75] : S[i], X = p.x + cy * l + sy * f, Z = p.z - sy * l + cy * f; C.place(a, X, this.ground.floor(X, Z, p.y + .5), Z, yaw); C.stay(a, ['wave', 'cheer', 'hip', 'wave', 'cheer'][i], yaw); }); const d = C.dog; d.x = p.x + cy * .75 + sy * 1.0; d.z = p.z - sy * .75 + cy * 1.0; d.y = this.ground.floor(d.x, d.z, p.y + .5); d.yaw = yaw; d.job = { x: d.x, z: d.z }; q.pose?.(this);
+      const e = [p.x + sy * 5.4 + cy * .5, p.y + 1.55, p.z + cy * 5.4 - sy * .5], l = [p.x, p.y + 1.25, p.z]; let shot = false; G.story.film([{ d: 4.6, fov: q.lens ?? 46, cap: 'Everybody say... Mochi!', eye: u => mix3([e[0] + sy * 1.6, e[1] + .5, e[2] + cy * 1.6], e, ease(clamp(u * 1.6))), look: () => l, each: (u, t) => { p.act = 'cheer'; p.actT = 0; if (t > 3.1 && !shot) { shot = true; G.ui.caption(''); G.grab = c => { const o = document.createElement('canvas'); o.width = 480; o.height = 270; const k = Math.max(480 / c.width, 270 / c.height), w = 480 / k, h = 270 / k; const g = o.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(c, (c.width - w) / 2, (c.height - h) / 2, w, h, 0, 0, 480, 270); this.shot = o.toDataURL('image/jpeg', .82); this.club.keepPhoto(q.id, this.shot); }; G.audio.ev('shutter'); setTimeout(() => G.ui.snapFlash(), 60); } } }], () => { p.act = null; C.freeAll(); this.stage = null; G.page(() => G.ui.trophy(this, first, o)); }, false); }, .45);
+  }
+}
+void Ground; void damp; void smooth; void wrapAngle; void clamp; void TAU; void ease;

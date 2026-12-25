@@ -81,9 +81,9 @@ export async function buildTown(E, progress = () => {}) {
   meta.pray = { x: 208.25, z: -198.25, y: P.HILL.top + .75, yaw: Math.PI * .75 }; meta.phone = { x: -209, z: 47 }; meta.vends ??= []; meta.solids = b.solids; meta.decks = b.decks; meta.roofs = b.roofs; meta.tri = [tri, f.tri]; return meta;
 }
 // every street lamp goes into one top-down picture of light
-function lampMap(E, meta) {
+export function lampMap(E, meta) {
   const N = 1024, a = new Uint8Array(N * N * 4), w = new Float32Array(N * N), c = new Float32Array(N * N), sx = (WORLD.x1 - WORLD.x0) / N, sz = (WORLD.z1 - WORLD.z0) / N;
   for (const [x, z, R, warm, cool = 0] of meta.lamps) { const i0 = Math.max(0, Math.floor((x - R - WORLD.x0) / sx)), i1 = Math.min(N - 1, Math.ceil((x + R - WORLD.x0) / sx)), j0 = Math.max(0, Math.floor((z - R - WORLD.z0) / sz)), j1 = Math.min(N - 1, Math.ceil((z + R - WORLD.z0) / sz)); for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const d = hypot(WORLD.x0 + (i + .5) * sx - x, WORLD.z0 + (j + .5) * sz - z) / R; if (d >= 1) continue; const f = (1 - d * d) ** 2; w[j * N + i] += warm * f; c[j * N + i] += cool * f; } }
-  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const k = j * N + i, x = WORLD.x0 + (i + .5) * sx, z = WORLD.z0 + (j + .5) * sz; a[k * 4] = 255 * (1 - Math.exp(-w[k] * 1.1)); a[k * 4 + 2] = 255 * (1 - Math.exp(-c[k])); const y = (z > 101 && z < 268) || (x > 140 && z < -130) ? P.surfaceY(x, z, 9) : 0; a[k * 4 + 3] = clamp(Math.max(0, y) / 32) * 255; }
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const k = j * N + i, x = WORLD.x0 + (i + .5) * sx, z = WORLD.z0 + (j + .5) * sz; a[k * 4] = 255 * (1 - Math.exp(-w[k] * 1.1)); a[k * 4 + 2] = 255 * (1 - Math.exp(-c[k])); const y = P.LAND || (z > 101 && z < 268) || (x > 140 && z < -130) ? P.surfaceY(x, z, 9) : 0; a[k * 4 + 3] = clamp(Math.max(0, y) / 32) * 255; }
   E.setLamps(a, N);
 }

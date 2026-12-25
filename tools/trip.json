@@ -1,0 +1,2 @@
+[{"name":"t0","js":"await new Promise(f=>setTimeout(f,300));__town.G.start();await new Promise(f=>setTimeout(f,1500));const t=performance.now();await __town.G.club.go('cedar');return [performance.now()-t]","wait":300},
+{"name":"t1","wait":2500},{"name":"t2","wait":4000}]

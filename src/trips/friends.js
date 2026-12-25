@@ -1,0 +1,98 @@
+// The Hidamari Adventure Club: five friends and a dog who come along. They run behind you, leap after you over gaps,
+// open their own umbrellas when you fly, wait, talk, cheer, and stand on things when an adventure needs more than two feet.
+import * as P from '../world/plan.js';
+import { clamp, lerp, smooth, hypot, wrapAngle, damp, TAU, hex } from '../core/util.js';
+import { POSE, airborne, reach } from '../life/rig.js';
+import { ACT } from '../life/poses.js';
+import { mtx } from '../life/view.js';
+import { faceIndex } from '../life/faces.js';
+
+const A = new Float32Array(POSE), PI = Math.PI;
+export const CREW = [
+  { k: 'akane', name: 'Akane', jp: 'あかね', role: 'Leader of the club, reads every map', gift: 'She points the way when you talk to her', um: '#f2a53a', acts: ['hip', 'gaze', 'idle', 'front'], hail: ['Club rule number one: nobody walks alone!', 'I drew the map myself. North is... probably up.', 'Where to next, partner?', 'I packed three compasses. They all disagree.'] },
+  { k: 'riku', name: 'Riku', jp: 'りく', role: 'Fastest feet, loudest jokes', gift: 'He races you, and he hates to lose', um: '#3f86c8', acts: ['cross', 'hip', 'cheer', 'idle'], hail: ['Race you to that lamp! ...I won.', 'Why did the umbrella go to school? To open its mind!', 'My record for sitting still is four seconds.', 'If I trip, that was a trick.'] },
+  { k: 'daigo', name: 'Daigo', jp: 'だいご', role: 'The baker\'s son, strong as a horse', gift: 'He pushes what nobody else can push', um: '#4d9a6a', acts: ['front', 'idle', 'back', 'idle'], hail: ['I brought melon bread. Eleven of them.', 'Heavy things are just things that need a hug.', 'Take your time. The view isn\'t going anywhere.', 'Somebody hungry? I am somebody.'] },
+  { k: 'mio', name: 'Mio', jp: 'みお', role: 'Has read every old book in the library', gift: 'Her lantern and her legends help in the dark', um: '#8f7fc8', acts: ['front', 'read', 'gaze', 'idle'], hail: ['I read about a place like this. Chapter nine.', 'It is all right to be scared. We go anyway.', 'Shh. Listen. The quiet is nice, isn\'t it?', 'Legends are only news that arrived late.'] },
+  { k: 'nila', name: 'Nila', jp: 'நிலா', role: 'Kayal\'s little sister, talks to animals', gift: 'Animals trust her, and so does Mochi', um: '#e87aa0', acts: ['cheer', 'crouch', 'wave', 'idle'], hail: ['My name means moon! Yours means... friend!', 'Mochi says hello. Mochi says hello to everybody.', 'Akka always takes pictures. I always take leaves.', 'வா! That means come!'] },
+];
+const SLOT = [[-1.25, 1.75], [1.3, 1.85], [-1.72, 2.8], [1.78, 2.9], [-2.15, 3.9]];   // beside you and a little behind, never between you and the camera
+export class Crew {
+  constructor(G) {
+    this.G = G; const L = G.life; this.trail = []; this.ui = null; this.next = 12; this.quiet = 0;
+    this.all = CREW.map((c, i) => { const p = L.people.mk(c.k, 1, { mode: 'pal', pal: c, x: G.meta.home.x, z: G.meta.home.z, prop: null, lines: c.hail, happy: false }); p.i = i; p.vis = false; p.shown = false; p.on = false; p.vy = 0; p.job = null; p.tint = hex(c.um); p.speed = 1; p.um = 0; return p; });
+    this.dog = { x: 0, y: 0, z: 0, yaw: 0, v: 0, ph: 0, k: 1, col: hex('#f6e6c8'), s: .92, seed: .37, look: 0, pet: 0, on: false, name: 'Mochi' }; L.things.pals = []; this.by = Object.fromEntries(this.all.map(p => [p.pal.k, p]));
+  }
+  get on() { return this.all.filter(p => p.on); }
+  // everybody (or those in the list) stands around the point (x,z)
+  gather(x, z, yaw, who = null, R = 1.9) { const g = this.G.life.ground; let n = 0; const y0 = this.G.player.y; for (const p of this.all) { const w = !who || who.includes(p.pal.k); this.set(p, w); if (!w) continue; const [da, dr] = SLOT[n % 5], a = yaw + da, r = dr * R / 1.9; n++; const o = [x + Math.sin(a) * r, z + Math.cos(a) * r]; g.push(o, .3, y0); let y = g.floor(o[0], o[1], y0 + .4); if (Math.abs(y - y0) > 1.2) { o[0] = x + Math.sin(a) * .7; o[1] = z + Math.cos(a) * .7; y = g.floor(o[0], o[1], y0 + .4); } this.place(p, o[0], y, o[1], yaw); } this.trail.length = 0; const d = this.dog; d.on = !who || !!who.length; Object.assign(d, { x: x + Math.sin(yaw + 1.2) * 1.4, z: z + Math.cos(yaw + 1.2) * 1.4, yaw, v: 0, job: null }); d.y = g.floor(d.x, d.z, y0 + .4); this.G.life.things.pals = d.on ? [d] : []; }
+  set(p, on) { p.on = on; p.shown = on; if (!on) p.vis = false; }
+  place(p, x, y, z, yaw) { Object.assign(p, { x, y, z, yaw, v: 0, air: false, fly: null, leap: null, job: null, stuck: 0, still: true, seat: undefined, um: 0, run: false }); p.feet = undefined; p.mix = 1; this.act(p, 'idle'); }
+  act(p, a) { this.G.life.people.setAct(p, a); }
+  puff(p, n = 7) { (this.puffs ??= []).push({ x: p.x, y: p.y + .7, z: p.z, t: 0, n }); }
+  // ------------------------------------------------------------ orders
+  go(p, x, z, o = {}) { const y = o.y ?? this.G.life.ground.floor(x, z, p.y + 1); p.job = { k: 'go', x, y, z, ...o }; p.still = false; return p; }
+  stay(p, act = null, yaw) { p.job = { k: 'stay', act, yaw: yaw ?? p.yaw }; }
+  drive(p, f) { p.job = { k: 'drive', f }; }                                                    // f(p, dt, A): sets the place, and writes a pose into A or returns the name of an activity
+  free(p) { if (p.job?.k === 'drive') { p.seat = undefined; p.feet = undefined; } p.job = null; p.stuck = 0; }
+  freeAll() { for (const p of this.all) this.free(p); this.dog.job = null; }
+  // ------------------------------------------------------------ speaking
+  say(k, t, sec) { const p = typeof k === 'string' ? this.by[k] : k; if (!p?.on) return; this.quiet = 0; this.G.ui.bubble(p, t, sec ?? 2.2 + t.length * .055); p.sayT = 1.2 + t.length * .04; }
+  chatter(dt) { const G = this.G; this.quiet += dt; if ((this.next -= dt) > 0) return; this.next = 13 + Math.random() * 15; const L = this.on.filter(p => !p.air && hypot(p.x - G.player.x, p.z - G.player.z) < 12); if (!L.length || G.act.talking || G.story.speech || G.story.cut || this.quiet < 8) return; const T = G.trip?.chat?.() ?? null; if (T?.length) { const [k, t] = T[Math.floor(Math.random() * T.length)]; if (this.lastT === t) return; this.lastT = t; return this.say(k, t); } if (G.trip) return; const p = L[Math.floor(Math.random() * L.length)], H = p.pal.hail; this.say(p, H[Math.floor(Math.random() * H.length)]); }
+  // ------------------------------------------------------------ one step in time
+  update(dt) {
+    const G = this.G, pl = G.player, g = G.life.ground, t = G.time, on = this.on; this.t = (this.t ?? 0) + dt; if (this.puffs) { const fx = G.life.things.fx; for (const q of this.puffs) { q.t += dt; const u = q.t / .6; if (u < 1) for (let i = 0; i < q.n; i++) { const a = i / q.n * TAU + q.x; fx.put(q.x + Math.cos(a) * u * .8, q.y + Math.sin(i * 3) * .4 * u, q.z + Math.sin(a) * u * .8, .32 * (1 - u * .5), 1, .97, .92, .8 * (1 - u), 1, a); } } this.puffs = this.puffs.filter(q => q.t < .6); }
+    if (!on.length) { this.mochi(dt); return; } const T = this.trail, last = T.at(-1), grd = !pl.air && pl.mode === 'walk'; if (grd && (!last || hypot(last[0] - pl.x, last[2] - pl.z) > .45 || Math.abs(last[1] - pl.y) > .4)) { T.push([pl.x, pl.y, pl.z]); if (T.length > 120) T.shift(); }
+    const fl = g.floor(pl.x, pl.z, pl.y), high = pl.y - fl; this.sky = pl.mode === 'walk' && pl.air && !pl.climbing && (this.sky ? high > .8 : high > 2.4 && (pl.glide || high > 5)); const mv = hypot(pl.vx, pl.vz); this.hd ??= pl.yaw; if (mv > .6) this.hd += wrapAngle(Math.atan2(pl.vx, pl.vz) - this.hd) * Math.min(1, dt * 3); if (pl.mode === 'walk' && pl.air && !this.wasAir && mv > 1.2) for (const p of on) if (!p.job && !p.air && hypot(p.x - pl.x, p.z - pl.z) < 7 && Math.random() < .6) p.hopT = .06 + Math.random() * .3; this.wasAir = pl.air;
+    let n = 0; for (const p of on) { p.at0 = t; if (p.sayT > 0) p.sayT -= dt; const ox = p.x, oy = p.y, oz = p.z, J = p.job; let own = null;
+      if (J?.k === 'drive') { p.air = false; p.leap = null; own = J.f(p, dt, A) ?? 'own'; p.v = J.v ?? 0; }
+      else if (p.leap) this.leaping(p, dt); else if (J?.k === 'go') { const d = hypot(J.x - p.x, J.z - p.z); if (d < (J.near ?? .3) && Math.abs(J.y - p.y) < .9) { p.v = damp(p.v, 0, 10, dt); if (J.yaw !== undefined) p.yaw += clamp(wrapAngle(J.yaw - p.yaw) * 6, -5, 5) * dt; if (p.v < .1 || J.once) { const f = J.then; if (J.act) this.act(p, J.act); if (!J.there) { J.there = true; f?.(p); } if (p.job === J && !J.act) this.act(p, 'idle'); } } else this.walk(p, J.x, J.y, J.z, J.v ?? 5.2, dt); }
+      else if (J?.k === 'stay') { p.v = damp(p.v, 0, 10, dt); p.yaw += clamp(wrapAngle(J.yaw - p.yaw) * 5, -4, 4) * dt; this.settle(p, dt); if (p.v < .1) this.act(p, J.act ?? 'idle'); }
+      else if (this.sky) this.flying(p, n, dt); else this.follow(p, n, dt); n++;
+      if (dt > 0) { p.wx = (p.x - ox) / dt; p.wy = (p.y - oy) / dt; p.wz = (p.z - oz) / dt; }
+      { const e = G.E.camera.position; p.close = Math.hypot(e.x - p.x, e.z - p.z, (e.y - p.y - 1) * .7) < 1.05 && !G.story.cut; } p.vis = !p.close && G.life.view.need(p.x, p.y + .9, p.z, 1.1, 190, 13); if (p.vis && !p.gone) this.pose(p, dt, own); else { p.vis = false; p.handX = p.headX = p.x; p.handY = p.y + .9; p.headY = p.y + 1.5; p.handZ = p.headZ = p.z; } this.brolly(p, dt); }
+    // nobody stands inside anybody
+    for (let i = 0; i < on.length; i++) { const a = on[i]; if (a.job?.k === 'drive' || a.leap || a.air) continue; const push = (x, z, R, k) => { const dx = a.x - x, dz = a.z - z, d = hypot(dx, dz); if (d < R && d > .001) { const m = (R - d) * k * Math.min(1, dt * 9), X = a.x + dx / d * m, Z = a.z + dz / d * m, f = g.floor(X, Z, a.y); if (Math.abs(f - a.y) < .5 && f > P.WATER_Y - .3) { a.x = X; a.z = Z; } } }; if (Math.abs(pl.y - a.y) < 1.4 && pl.mode === 'walk') push(pl.x, pl.z, .62, 1); for (let j = 0; j < on.length; j++) if (j !== i && Math.abs(on[j].y - a.y) < 1.2) push(on[j].x, on[j].z, .72, .6); }
+    this.mochi(dt); this.chatter(dt);
+  }
+  settle(p, dt) { const y = this.G.life.ground.floor(p.x, p.z, p.y); p.y = Math.abs(y - p.y) > .9 ? y : damp(p.y, y, 14, dt); }
+  // is this a place to stand, on about the same height?
+  ok(x, y, z) { const g = this.G.life.ground, f = g.floor(x, z, y + .5); if (Math.abs(f - y) > .9 || f < P.WATER_Y - .3) return null; const o = [x, z]; g.push(o, .27, f); return hypot(o[0] - x, o[1] - z) < .2 ? f : null; }
+  follow(p, n, dt) {
+    const pl = this.G.player, T = this.trail, [a, r] = SLOT[n % 5], yaw = this.hd + a, mv = pl.v > .4; let x = pl.x + Math.sin(yaw) * r, z = pl.z + Math.cos(yaw) * r, y = pl.y; if (p.air) { p.air = false; } const f = pl.air ? null : this.ok(x, pl.y, z); if (f === null) { let need = 1.1 + n * .85, i = T.length - 1; while (i > 0 && need > 0) { const g = hypot(T[i][0] - T[i - 1][0], T[i][2] - T[i - 1][2]); if (g > 6) break; need -= g; i--; } const q = T[i] ?? [pl.x, pl.y, pl.z]; [x, y, z] = q; } else y = f;
+    const D = hypot(x - p.x, z - p.z), up = Math.abs(y - p.y); if (p.hopT !== undefined) { p.hopT -= dt; if (p.hopT <= 0) { p.hopT = undefined; const k = Math.max(1.5, p.v) * .55, hx = p.x + Math.sin(p.yaw) * k, hz = p.z + Math.cos(p.yaw) * k, hf = this.ok(hx, p.y, hz); if (hf !== null) return this.jump(p, hx, hf, hz, .55, .8); } }
+    if (D > 48 || up > 30) { this.puff(p); this.place(p, x, y, z, pl.yaw); this.puff(p); return; } if (D > 15 || (up > 1.25 && D < 9 && !pl.climbing) || p.stuck > .45) { if (!pl.air || up < 3) { p.stuck = 0; return this.jump(p, x, y, z); } }
+    if (!mv && p.still && D < 2.6 && up < 1) { p.v = damp(p.v, 0, 9, dt); this.settle(p, dt); this.rest(p, dt); return; } p.still = D < .4 && !mv; if (D < .3) { p.v = damp(p.v, pl.v, 6, dt); if (p.v > .1) this.step(p, dt, this.hd); else this.settle(p, dt); return; }
+    this.walk(p, x, y, z, clamp(D * 1.5 + pl.v * .75, 1.2, 8.2), dt);
+  }
+  // standing about: look around, at you, at each other
+  rest(p, dt) {
+    p.restT = (p.restT ?? 1) - dt; const pl = this.G.player; if (p.sayT > 0) { p.yaw += clamp(wrapAngle(Math.atan2(pl.x - p.x, pl.z - p.z) - p.yaw) * 4, -3, 3) * dt; this.act(p, 'talk'); return; }
+    if (p.restT < 0) { p.restT = 4 + Math.random() * 6; const A = this.G.trip?.acts ?? p.pal.acts; p.ra = A[Math.floor(Math.random() * A.length)]; const o = this.on.filter(q => q !== p), q = Math.random() < .45 ? pl : o.length && Math.random() < .5 ? o[Math.floor(Math.random() * o.length)] : null; p.ry = q ? Math.atan2(q.x - p.x, q.z - p.z) : pl.yaw + (Math.random() - .5) * 1.6; p.prop = p.ra === 'read' ? { parts: ['pBook'] } : p.lamp ? p.prop : null; if (p.ra === 'read') p.ra = 'phone'; }
+    p.yaw += clamp(wrapAngle((p.ry ?? p.yaw) - p.yaw) * 2.6, -2.2, 2.2) * dt; this.act(p, p.v < .1 ? p.ra ?? 'idle' : 'idle');
+  }
+  walk(p, x, y, z, v, dt) { p.still = false; if (p.prop && !p.lamp) p.prop = null; const e = wrapAngle(Math.atan2(x - p.x, z - p.z) - p.yaw); p.yaw = wrapAngle(p.yaw + clamp(e * 7, -8, 8) * dt); const want = Math.min(v, hypot(x - p.x, z - p.z) * 3 + .4) * clamp(.35 + .65 * Math.cos(e), .1, 1); p.v += clamp(want - p.v, -14 * dt, 9 * dt); const m = this.step(p, dt, p.yaw); if (p.v > .8 && m < p.v * dt * .35) p.stuck += dt; else p.stuck = Math.max(0, p.stuck - dt * 2); if (p.stuck > .45 && p.job?.k === 'go') { p.stuck = 0; this.jump(p, x, y, z); } }
+  step(p, dt, yaw) {
+    const g = this.G.life.ground, x0 = p.x, z0 = p.z, n = Math.max(1, Math.ceil(p.v * dt / .16)); for (let i = 0; i < n; i++) { const o = [p.x + Math.sin(yaw) * p.v * dt / n, p.z + Math.cos(yaw) * p.v * dt / n]; g.push(o, .26, p.y); const f = g.floor(o[0], o[1], p.y); if (f < p.y - 1.3 || f < P.WATER_Y - .3 || (P.LAND && f > p.y + .36 && P.LAND.h(o[0], o[1]) > p.y + .36)) { p.stuck += dt; break; } p.x = o[0]; p.z = o[1]; p.y = Math.abs(f - p.y) > .5 ? f : damp(p.y, f, 20, dt / n); } p.run = p.v > 2.15; return hypot(p.x - x0, p.z - z0);
+  }
+  // a leap that always arrives: for gaps, ledges and catching up
+  jump(p, x, y, z, T, hi) { const D = hypot(x - p.x, z - p.z), up = y - p.y; p.leap = { x0: p.x, y0: p.y, z0: p.z, x, y, z, t: 0, T: T ?? clamp(.45 + D / 11 + Math.abs(up) / 14, .5, 2.4), h: hi ?? .9 + D * .10 + Math.max(0, up) * .25, far: D > 8 || up < -5 }; p.air = true; p.push = Math.random() < .5 ? 1 : -1; if (D > .5) p.yaw0 = Math.atan2(x - p.x, z - p.z); else p.yaw0 = p.yaw; p.feet = undefined; p.from.set(p.pose); p.mix = 0; }
+  leaping(p, dt) { const l = p.leap; l.t += dt; const u = Math.min(1, l.t / l.T); p.x = lerp(l.x0, l.x, u); p.z = lerp(l.z0, l.z, u); p.y = lerp(l.y0, l.y, u) + 4 * l.h * u * (1 - u); p.vy = (l.y - l.y0 + 4 * l.h * (1 - 2 * u)) / l.T; p.v = hypot(l.x - l.x0, l.z - l.z0) / l.T; p.glide = l.far && u > .3 && u < .94; p.yaw += wrapAngle(p.yaw0 - p.yaw) * Math.min(1, dt * 12); if (u >= 1) { p.leap = null; p.air = p.glide = false; p.stuck = 0; p.v = Math.min(p.v, 4); p.y = this.G.life.ground.floor(p.x, p.z, p.y + .3); p.from.set(p.pose); p.mix = .3; p.act = 'walk'; p.landT = 0; } }
+  // in the air with you, a loose flock of umbrellas
+  flying(p, n, dt) { const pl = this.G.player, [a, r] = SLOT[n % 5], t = this.t, yaw = this.hd + a, R = 2.2 + r * .9, x = pl.x + Math.sin(yaw) * R + Math.sin(t * .9 + n * 2) * .5, z = pl.z + Math.cos(yaw) * R + Math.cos(t * .8 + n) * .5, y = pl.y + .2 + Math.sin(t * 1.3 + n * 1.7) * .5 - .25 * n; if (!p.air) { p.air = true; p.feet = undefined; p.from.set(p.pose); p.mix = 0; p.push = 1; } const k = 1 - Math.exp(-dt * (2.0 - n * .12)), kv = 1 - Math.exp(-dt * 5), vx = p.wx ?? 0, vz = p.wz ?? 0, vy = p.wy ?? 0; const tx = pl.vx + (x - p.x) * 1.9, tz = pl.vz + (z - p.z) * 1.9, ty = pl.vy + (y - p.y) * 1.9; p.x += lerp(vx, tx, kv) * dt; p.z += lerp(vz, tz, kv) * dt; p.y += lerp(vy, ty, kv) * dt; void k; const f = this.G.life.ground.floor(p.x, p.z, p.y); if (p.y < f + .05 && f > P.WATER_Y - .3) p.y = f + .05; p.vy = p.wy ?? 0; p.v = hypot(p.wx ?? 0, p.wz ?? 0); p.glide = true; p.yaw += wrapAngle(pl.body.yaw - p.yaw) * Math.min(1, dt * 4); p.stuck = 0; }
+  // ------------------------------------------------------------ bodies
+  pose(p, dt, own) {
+    const G = this.G, L = p.look, t = G.time + p.t0, Pp = G.life.people, leg = L.leg ?? 1, D = G.life.rig.data, q = p.row * 256;
+    if (own === 'own' || p.air) {
+      if (own !== 'own') { if (p.glide) { airborne(A, .1, .35, 1, { leg }); const w = Math.sin(t * 1.9 + p.i) * .03, sw = Math.sin(t * 2.3 + p.i) * .05, v = p.v; for (const i of [12, 17]) { A[i + 1] += .02 + (i === 12 ? w : -w); A[i + 2] = -.16 - smooth(4, 12, v) * .22 + (i === 12 ? sw : -sw); A[i + 3] = -.75; } A[3] = .10 + smooth(4, 14, v) * .22; A[6] = A[3] * .8; reach(L, A, -1, -.045, 1.80, .13, .3); reach(L, A, 1, .045, 1.70, .13, .3); } else airborne(A, clamp(p.vy / 4.7, -1, 1), smooth(.6, 2.6, p.v), p.push ?? 1, { leg }); if (p.feet) p.feet[0].on = p.feet[1].on = 0; }
+      p.mix = Math.min(1, p.mix + dt / .14); if (p.mix < 1) { const m = smooth(0, 1, p.mix); for (let i = 0; i < POSE; i++) p.pose[i] = lerp(p.from[i], A[i], m); } else p.pose.set(A); p.blink -= dt; if (p.blink < -.13) p.blink = 1.6 + Math.random() * 4; D[q + 224] = faceIndex(L.face ?? 0, p.blink < 0 ? 1 : p.sayT > 0 && (t * 7) % 2 < 1 ? 2 : 3); D[q + 226] = 0; G.life.rig.solve(p); return;
+    }
+    if (typeof own === 'string') this.act(p, own); p.happy = p.sayT > 0 || (this.t * .13 + p.i * .31) % 1 < .35 || p.act === 'cheer'; p.mouth = false; Pp.pose(p, dt, G.life.view.dist(p.x, p.z), G.player.mode === 'walk' || G.player.mode === 'trip' ? G.player : null); if (p.sayT > 0 && (t * 7.3) % 2 < 1) D[q + 224] = faceIndex(L.face ?? 0, 2); if (p.landT !== undefined && (p.landT += dt) > .3) p.landT = undefined;
+  }
+  brolly(p, dt) { p.um = damp(p.um, p.glide && p.air ? 1 : 0, p.glide ? 12 : 16, dt); if (p.um < .05 || !p.vis) return; const k = p.um, s = Math.sin(p.yaw), c = Math.cos(p.yaw), h = p.look.k ?? 1; this.G.life.wonders.ums.push([mtx(p.handX + s * .02, p.handY + .72, p.handZ + c * .02, this.t * 1.1 + p.i, 0, 0, k * 1.12 * h, 1, k * 1.12 * h).slice(), p.tint]); }
+  // ------------------------------------------------------------ Mochi
+  mochi(dt) {
+    const d = this.dog, G = this.G, pl = G.player, g = G.life.ground; if (!d.on) return; d.pet = Math.max(0, d.pet - dt); const J = d.job, dg = this.by.daigo; if (this.sky && !J && dg.on) { const s = Math.sin(dg.yaw), c = Math.cos(dg.yaw); d.x = dg.x - s * .28; d.z = dg.z - c * .28; d.y = dg.y + .95; d.yaw = dg.yaw; d.v = 0; d.k = 1; d.look = Math.sin(this.t) * .5; d.up = 1; return; }
+    if (d.up) { d.up = 0; d.y = g.floor(d.x, d.z, pl.y + .5); } let x, z, v; if (J) { if (J.f) { J.f(d, dt); return; } x = J.x; z = J.z; v = J.v ?? 4; } else { const a = this.hd + .8 + Math.sin(this.t * .23) * .5; x = pl.x + Math.sin(a) * 2.3; z = pl.z + Math.cos(a) * 2.3; v = 8; } const dx = x - d.x, dz = z - d.z, D = hypot(dx, dz); if (!J && (D > 13 || Math.abs(d.y - pl.y) > 4) && !pl.air) { d.x = x; d.z = z; d.y = g.floor(x, z, pl.y + .5); if (d.y < P.WATER_Y || Math.abs(d.y - pl.y) > 1.5) { d.x = pl.x; d.z = pl.z; d.y = pl.y; } return; }
+    const want = D < (J ? .25 : d.v < .1 ? 1.5 : .5) ? 0 : Math.min(v, D * 2.2), e = wrapAngle(Math.atan2(dx, dz) - d.yaw); if (want > .1) d.yaw += clamp(e * 7, -7, 7) * dt; d.v = damp(d.v, want * clamp(.25 + .75 * Math.cos(e), .1, 1), 7, dt); const o = [d.x + Math.sin(d.yaw) * d.v * dt, d.z + Math.cos(d.yaw) * d.v * dt]; g.push(o, .24, d.y, .6); const f = g.floor(o[0], o[1], d.y + .2); if (f > P.WATER_Y - .1 && f > d.y - 1.6 && f < d.y + 1.1) { d.x = o[0]; d.z = o[1]; d.y = damp(d.y, f, 13, dt); } d.ph += d.v * dt / .55 * TAU; d.k = damp(d.k, d.v < .1 ? 1 : 0, 3, dt); const q = hypot(pl.x - d.x, pl.z - d.z); d.look = damp(d.look, q < 6 ? clamp(wrapAngle(Math.atan2(pl.x - d.x, pl.z - d.z) - d.yaw), -1, 1) : Math.sin(this.t * .7) * .4, 5, dt);
+  }
+}
