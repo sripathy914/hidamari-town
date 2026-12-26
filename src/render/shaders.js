@@ -506,7 +506,7 @@ void main(){
   c *= 1. + ((p1 - .5)*.07 + (p2 - .5)*.045)*uGrain;
   float l = dot(c, vec3(.30,.55,.15)); c = mix(vec3(l), c, uSat); c = mix(vec3(.5), c, uCon);
   // warm lights, violet shadows
-  { float y = dot(c, vec3(.3,.55,.15)); c += mix(vec3(.012,.0,.040), vec3(.030,.014,-.028), smoothstep(.15,.85,y))*(1. - uNight*.6); c = mix(c, c*c*(3. - 2.*c), .16); }
+  { float y = dot(c, vec3(.3,.55,.15)); c += mix(vec3(.012,.0,.040), vec3(.030,.014,-.028), smoothstep(.15,.85,y))*(1. - uNight*.6); vec3 k = clamp(c, 0., 1.); c += (k*k*(3. - 2.*k) - k)*.16; }                 // only inside 0..1: beyond it the curve falls, and bright orange turned green
   vec2 q = vUv - .5; c *= 1. - dot(q,q)*uVig;
   c = mix(c, uFadeCol, uFade);
   o = vec4(clamp(c, 0., 1.), 1.);
@@ -526,7 +526,8 @@ void main(){
   vUv = uv; vC = iCol; vS = iPar.x; vec2 k = position.xy; float ca = cos(iPar.y), sa = sin(iPar.y); k = vec2(k.x*ca - k.y*sa, k.x*sa + k.y*ca); k *= iPos.w;
   vec3 r = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]), u = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
   if (iPar.z > .5) { r = vec3(1.,0.,0.); u = vec3(0.,0.,1.); }
-  vec3 p = iPos.xyz + r*k.x + u*k.y*iPar.w; vW = p; gl_Position = projectionMatrix*viewMatrix*vec4(p,1.);
+  vec3 p = iPos.xyz + r*k.x + u*k.y*iPar.w; vW = p; if (iPar.w > 3.) vC.a *= smoothstep(1.5, 7., -(viewMatrix*vec4(iPos.xyz, 1.)).z); // tall light beams fade before the camera walks into them
+  gl_Position = projectionMatrix*viewMatrix*vec4(p,1.);
 }`;
 export const FX_FS = /* glsl */`
 in vec2 vUv; in vec4 vC; in float vS; in vec3 vW; layout(location=0) out vec4 o0; layout(location=1) out vec4 o1;
